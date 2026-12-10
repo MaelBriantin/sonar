@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { LiveView } from './live';
+	import type { Flow } from './types/Flow';
 	import type { Obstacles, Rect } from './sonar/placement';
 	import { SonarScene, type BadgeBox } from './sonar/scene';
 	import type { Stack } from './types/Stack';
@@ -12,6 +13,7 @@
 		pointed,
 		cover,
 		live,
+		flows,
 		highlighted,
 		onselect,
 		onanchors
@@ -24,6 +26,8 @@
 		cover: Rect | null;
 		/** What the containers are doing, once the live feed has spoken. */
 		live: LiveView | null;
+		/** The traffic between services over the last second. */
+		flows: Flow[];
 		/** The services the legend singles out, if it does. */
 		highlighted: string[] | null;
 		onselect: (name: string | null) => void;
@@ -79,6 +83,10 @@
 
 	$effect(() => {
 		scene?.highlight(highlighted);
+	});
+
+	$effect(() => {
+		scene?.showFlows(flows);
 	});
 </script>
 

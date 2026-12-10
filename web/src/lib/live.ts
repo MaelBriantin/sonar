@@ -1,3 +1,5 @@
+import type { Flow } from './types/Flow';
+import type { Flows } from './types/Flows';
 import type { Live } from './types/Live';
 import type { ServiceState } from './types/ServiceState';
 
@@ -25,6 +27,19 @@ export function follow(onview: (view: LiveView) => void): () => void {
 			services = new Map(services).set(live.state.service, live.state);
 		}
 		onview({ available: true, services });
+	};
+	return () => source.close();
+}
+
+/**
+ * Follows the traffic between services, handing over the links that had some over the last second,
+ * each second. Nothing comes while Docker is out of reach. Returns what stops following.
+ */
+export function followFlows(onflows: (links: Flow[]) => void): () => void {
+	const source = new EventSource('/api/flows');
+	source.onmessage = (event) => {
+		const flows: Flows = JSON.parse(event.data);
+		onflows(flows.kind === 'traffic' ? flows.links : []);
 	};
 	return () => source.close();
 }

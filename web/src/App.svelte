@@ -5,6 +5,7 @@
 		CONDITIONS,
 		conditionOf,
 		follow,
+		followFlows,
 		type Condition,
 		type LiveView
 	} from './lib/live';
@@ -14,6 +15,7 @@
 	import { tooltip } from './lib/tooltip';
 	import type { Rect } from './lib/sonar/placement';
 	import type { BadgeBox } from './lib/sonar/scene';
+	import type { Flow } from './lib/types/Flow';
 	import type { Stack } from './lib/types/Stack';
 
 	const stack: Promise<Stack> = fetch('/api/stack').then(async (response) => {
@@ -35,6 +37,10 @@
 	let picked = $state<Condition | null>(null);
 
 	$effect(() => follow((view) => (live = view)));
+
+	/** The traffic between services over the last second. */
+	let flows = $state.raw<Flow[]>([]);
+	$effect(() => followFlows((links) => (flows = links)));
 
 	function select(name: string | null) {
 		selected = name;
@@ -61,6 +67,7 @@
 		{pointed}
 		{cover}
 		{live}
+		{flows}
 		highlighted={singled.length > 0 ? singled.map(({ name }) => name) : null}
 		onselect={select}
 		onanchors={(boxes) => (anchors = boxes)}

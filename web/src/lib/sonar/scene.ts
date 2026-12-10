@@ -12,6 +12,7 @@ import {
 } from 'pixi.js';
 import type { Obstacles, Rect } from './placement';
 import { CONDITION_COLOR, conditionOf, isHollow, type LiveView } from '../live';
+import type { Flow } from '../types/Flow';
 import { techIcon } from '../tech';
 import type { Service } from '../types/Service';
 import type { Stack } from '../types/Stack';
@@ -78,6 +79,43 @@ const STAR_GROWTH = { perDependent: 0.25, max: 9 };
 const TRACE_MS = 250;
 /** The links of the pinned service, as bright and as wide on screen as this. */
 const TRACE = { alpha: 0.7, width: 2 };
+/**
+ * The traffic between two services runs along their link as a flow: the link lights up with the
+ * bytes going over it, and waves of light run down it from the service that calls to the one it
+ * calls, closer together as more goes. Sizes are on screen.
+ */
+const FLOW = {
+	/** Pixels a second the waves run at. */
+	speed: 90,
+	/** Pixels between two waves, from a trickle to a flood. */
+	spacing: { calm: 220, busy: 60 },
+	/** Pixels of the pieces the link is drawn in, each as bright as the waves are there. */
+	step: 4,
+	/** How long the light of a link takes to follow a change of traffic. */
+	easeMs: 600,
+	color: 0x7dd3fc,
+	/** The link of two services that talk without a link between them in Compose. */
+	undeclared: 0xc4b5fd
+};
+/** How much light `bytes` a second give, from 0 to 1: about 1 for 10 MB a second. */
+function flowLevel(bytes: number): number {
+	return Math.min(1, Math.log2(1 + bytes / 1024) / 13);
+}
+/** How much more of its glow a star gives off, at most, with the traffic through it. */
+const BUSY_GLOW = { alpha: 1.2, size: 0.5 };
+
+/** The traffic from one service to another, flowing along their link. */
+interface Stream {
+	from: Node;
+	to: Node;
+	/** Whether Compose links them, either way: otherwise the traffic draws its own path. */
+	declared: boolean;
+	/** How much light the traffic gives, now and as it was last told. */
+	level: number;
+	target: number;
+	/** How far the waves have run, in waves. */
+	phase: number;
+}
 /** How long a neighbor glows as its link reaches it. */
 const ARRIVAL_MS = 350;
 const MIN_ZOOM = 0.5;
@@ -114,6 +152,8 @@ interface Point {
 	radius: number;
 	/** How bright its halo is, before twinkling. */
 	brightness: number;
+	/** The scale of its halo, at its usual size. */
+	haloScale: number;
 }
 
 /** The badge of a service, on screen. */
@@ -139,6 +179,13 @@ export class SonarScene {
 	private readonly selection = new Graphics();
 	/** Rings around the stars whose containers call for attention. */
 	private readonly signals = new Graphics();
+	/** The flows along the links, of the traffic between services. */
+	private readonly traffic = new Graphics();
+	private readonly streams = new Map<string, Stream>();
+	/** How busy each star is with the traffic leaving, reaching or going through it, from 0 to 1. */
+	private readonly busy = new Map<Node, number>();
+	/** The time of the frame before, for the flows to move on from there. */
+	private before = 0;
 	/** The services the legend singles out, the rest of the map dimmed. */
 	private highlighted: Set<string> | null = null;
 	/** What Docker says of the containers, once the live feed has spoken. */
@@ -187,6 +234,7 @@ export class SonarScene {
 		this.world.addChild(
 			this.rings,
 			this.edges,
+			this.traffic,
 			this.signals,
 			this.selection,
 			this.pointer,
@@ -284,6 +332,31 @@ export class SonarScene {
 
 	cover(rect: Rect | null) {
 		this.covered = rect;
+	}
+
+	/** Sets the traffic between services from what went over the last second. */
+	showFlows(flows: Flow[]) {
+		for (const stream of this.streams.values()) stream.target = 0;
+		const find = (name: string) => this.points.find(({ node }) => node.service.name === name)?.node;
+		for (const flow of flows) {
+			const from = find(flow.from);
+			const to = find(flow.to);
+			if (!from || !to || from === to) continue;
+			const key = `${flow.from} ${flow.to}`;
+			const stream = this.streams.get(key) ?? {
+				from,
+				to,
+				declared: (this.layout?.links ?? []).some(
+					({ source, target }) =>
+						(source === from && target === to) || (source === to && target === from)
+				),
+				level: 0,
+				target: 0,
+				phase: 0
+			};
+			stream.target = flowLevel(flow.sent + flow.received);
+			this.streams.set(key, stream);
+		}
 	}
 
 	/** Singles out services `names`, dimming the rest of the map, or none. */
@@ -394,7 +467,8 @@ export class SonarScene {
 			shell,
 			outline,
 			radius,
-			brightness
+			brightness,
+			haloScale: halo.scale.x
 		};
 
 		view.addChild(halo, core, shell, badge);
@@ -558,6 +632,59 @@ export class SonarScene {
 		}));
 	}
 
+	/**
+	 * Lights up the links with their traffic, its waves running on from the frame before: those of
+	 * the pinned service in full, the others dimmed, as its links are. Sets how busy each star is.
+	 */
+	private drawTraffic(focus: Node | undefined, alpha: number) {
+		const elapsed = Math.min(1000, this.now - this.before);
+		const ease = 1 - Math.exp(-elapsed / FLOW.easeMs);
+		const scale = this.world.scale.x;
+		this.traffic.clear();
+		this.busy.clear();
+		for (const [key, stream] of this.streams) {
+			stream.level += (stream.target - stream.level) * ease;
+			if (stream.target === 0 && stream.level < 0.005) {
+				this.streams.delete(key);
+				continue;
+			}
+			const { from, to, level } = stream;
+			for (const node of [from, to]) {
+				this.busy.set(node, Math.min(1, (this.busy.get(node) ?? 0) + level));
+			}
+			const spacing = FLOW.spacing.calm + (FLOW.spacing.busy - FLOW.spacing.calm) * level;
+			stream.phase += ((elapsed / 1000) * FLOW.speed) / spacing;
+			const lit =
+				alpha *
+				(focus && focus !== from && focus !== to ? DIMMED : 1) *
+				(this.highlighted &&
+				!this.highlighted.has(from.service.name) &&
+				!this.highlighted.has(to.service.name)
+					? DIMMED
+					: 1);
+			const a = this.at(from);
+			const b = this.at(to);
+			const length = Math.hypot(b.x - a.x, b.y - a.y) * scale;
+			const pieces = Math.max(1, Math.round(length / FLOW.step));
+			const color = stream.declared ? FLOW.color : FLOW.undeclared;
+			const width = (1 + 1.5 * level) / scale;
+			// Light traffic still shows, and fades out to nothing as it stops.
+			const shown = Math.min(1, 8 * level) * (0.35 + 0.65 * level);
+			for (let piece = 0; piece < pieces; piece++) {
+				const start = piece / pieces;
+				const end = (piece + 1) / pieces;
+				// Soft crests, one every `spacing` pixels, running from `from` to `to`.
+				const wave = (start * length) / spacing - stream.phase;
+				const crest = (0.5 + 0.5 * Math.cos(2 * Math.PI * wave)) ** 4;
+				this.traffic
+					.moveTo(a.x + (b.x - a.x) * start, a.y + (b.y - a.y) * start)
+					.lineTo(a.x + (b.x - a.x) * end, a.y + (b.y - a.y) * end)
+					.stroke({ width, color, alpha: lit * shown * (0.25 + 0.75 * crest) });
+			}
+		}
+		this.before = this.now;
+	}
+
 	private line(source: Node, target: Node) {
 		const from = this.at(source);
 		const to = this.at(target);
@@ -658,6 +785,7 @@ export class SonarScene {
 			this.line(focus, pointed);
 			this.edges.stroke({ width: 3 * line, color: ACTIVE, alpha: 1 });
 		}
+		this.drawTraffic(focus, this.edges.alpha);
 
 		// Points and badges keep their size on screen: zooming spreads them instead of growing them.
 		const unzoom = 1 / this.world.scale.x;
@@ -678,7 +806,10 @@ export class SonarScene {
 			outline.alpha = alert ? 0.8 : node.active ? 0.35 : 0.3;
 			if (condition) {
 				const glow = hollow ? (alert ? FAILED_GLOW : 0) : this.twinkle(node);
-				halo.alpha = point.brightness * glow;
+				// Busy with traffic, a lit star shines brighter and wider.
+				const busy = hollow ? 0 : (this.busy.get(node) ?? 0);
+				halo.alpha = point.brightness * glow * (1 + BUSY_GLOW.alpha * busy);
+				halo.scale.set(point.haloScale * (1 + BUSY_GLOW.size * busy));
 			}
 			const { x, y } = this.at(node);
 			view.position.set(x, y);
