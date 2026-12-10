@@ -548,7 +548,10 @@ export class SonarScene {
 		);
 		const find = (name: string | null) =>
 			this.points.find(({ node }) => node.service.name === name)?.node;
-		const focus = find(this.selected ?? hovered);
+		// Only a click focuses: hovering lights up the links of a point and leaves the rest alone, so
+		// that sweeping over the map does not flash it.
+		const focus = find(this.selected);
+		const glanced = find(hovered);
 		const pointed = find(this.pointed);
 		this.glideTo(find(this.glide?.name ?? null));
 		if (focus !== this.trace?.focus) {
@@ -558,10 +561,17 @@ export class SonarScene {
 		this.edges.clear();
 		for (const { source, target } of this.layout.links) {
 			if (source === focus || target === focus) continue;
+			if (source === glanced || target === glanced) continue;
 			this.line(source, target);
 		}
 		const line = 1 / this.world.scale.x;
 		this.edges.stroke({ width: line, color: ACTIVE, alpha: focus ? 0.05 : 0.18 });
+		if (glanced) {
+			for (const { source, target } of this.layout.links) {
+				if (source === glanced || target === glanced) this.line(source, target);
+			}
+			this.edges.stroke({ width: 1.5 * line, color: ACTIVE, alpha: 0.6 });
+		}
 		/** The points the path has reached, with how many steps away they are. */
 		const reached = new Map<Node, number>();
 		const arrivals: { node: Node; glow: number; alpha: number }[] = [];
