@@ -29,7 +29,7 @@
 
 	const WIDTH = 300;
 	const MARGIN = 16;
-	const UNFOLD_MS = 220;
+	const UNFOLD_MS = 160;
 
 	// Read right away: the card must know its final place when it starts unfolding.
 	let innerWidth = $state(window.innerWidth);
@@ -115,6 +115,8 @@
 			<h2>{service.name}</h2>
 			{#if pinned}
 				<button class="close" onclick={onclose} aria-label="Close">×</button>
+			{:else}
+				<span class="hint">click to pin</span>
 			{/if}
 		</header>
 
@@ -194,13 +196,14 @@
 			{:catch error}
 				<span class="warning">{error.message}</span>
 			{/await}
-			{#if !pinned}<span class="hint">click to pin</span>{/if}
 		</footer>
 	</div>
 </article>
 
 <style>
 	.card {
+		/* The unfolding sets its size from measured boxes, which include the border. */
+		box-sizing: border-box;
 		position: fixed;
 		overflow: hidden;
 		background: rgb(8 12 22 / 0.82);
@@ -260,9 +263,13 @@
 		color: inherit;
 	}
 
+	/* The detail fills it in later: one line, so the card keeps its size when it arrives. */
 	.state {
 		margin: 4px 0 0 15px;
 		color: var(--muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	dl {
@@ -321,9 +328,17 @@
 		opacity: 0.5;
 	}
 
+	/*
+	 * One line, whether the detail has arrived or not, and that line from the start: the card measures
+	 * itself to unfold before even the pending text is in.
+	 */
 	footer {
 		display: flex;
 		gap: 12px;
+		white-space: nowrap;
+		overflow: hidden;
+		line-height: 16px;
+		min-height: 16px;
 		margin-top: 14px;
 		padding-top: 10px;
 		border-top: 1px solid rgb(255 255 255 / 0.06);
@@ -335,7 +350,8 @@
 	}
 
 	.hint {
-		margin-left: auto;
+		flex-shrink: 0;
+		font-size: 11px;
 		color: var(--muted);
 	}
 

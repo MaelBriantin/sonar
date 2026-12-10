@@ -1,14 +1,25 @@
 import {
 	Application,
+	CanvasTextMetrics,
 	Container,
 	Graphics,
 	Sprite,
 	Text,
+	TextStyle,
 	Texture,
 	type FederatedPointerEvent
 } from 'pixi.js';
 import type { Stack } from '../types/Stack';
-import { createLayout, ringRadius, type Layout, type Node } from './layout';
+import {
+	BADGE_GAP,
+	createLayout,
+	POINT_REACH,
+	RING_GAP,
+	type Layout,
+	type Node,
+	type Side,
+	type Size
+} from './layout';
 
 const BACKGROUND = 0x05070d;
 const GRID = 0x5b7fa6;
@@ -16,19 +27,20 @@ const ACTIVE = 0x7dd3fc;
 const INACTIVE = 0x64748b;
 const LABEL = 0xc8d3e6;
 const BADGE = 0x0b1220;
-/** Space between a point and its badge. */
-const BADGE_GAP = 9;
 const BADGE_PADDING = { x: 7, y: 3 };
-/** Radius around a point that catches the pointer, on top of its badge. */
-const POINT_REACH = 14;
 const FONT = 'JetBrains Mono';
 const LABEL_MARGIN = 120;
+const LABEL_STYLE = new TextStyle({ fontFamily: FONT, fontSize: 11, fill: LABEL });
 /** Opacity of what is not related to the service under focus. */
 const DIMMED = 0.12;
 /** Pixels the pointer may move during a click before it counts as a drag. */
 const DRAG_THRESHOLD = 4;
-/** Duration of the opening, when points spread from the center to their place. */
-const OPENING_MS = 1000;
+/** When the map opens, points fade in from the center out: the outermost starts after this delay. */
+const OPENING_SPREAD_MS = 700;
+/** How long each point takes to fade in. */
+const POINT_FADE_MS = 300;
+/** How long links take to fade in, once every point is there. */
+const LINK_FADE_MS = 400;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 6;
 
@@ -39,10 +51,9 @@ interface Point {
 	/** Size of the badge, kept apart: a hidden container measures as empty. */
 	size: { width: number; height: number };
 	side: Side;
+	/** How long after the map opens the point starts to fade in. */
+	delay: number;
 }
-
-/** Badges sit on the side of their point away from the center, so they never cover the inner rings. */
-export type Side = 'left' | 'right';
 
 /** The badge of a service, on screen. */
 export interface BadgeBox {
@@ -75,7 +86,6 @@ export class SonarScene {
 	private tracked: string | null = null;
 	private pointed: string | null = null;
 	private openedAt = 0;
-	private opening = false;
 	private readonly pointer = new Graphics();
 	private selected: string | null = null;
 	private fitScale = 1;
@@ -123,10 +133,9 @@ export class SonarScene {
 		this.names.clear();
 		this.pointLayer.removeChildren().forEach((child) => child.destroy({ children: true }));
 
-		this.layout = createLayout(stack);
+		this.layout = createLayout(stack, badgeSize);
 		this.points = this.layout.nodes.map((node) => this.createPoint(node));
 		this.openedAt = performance.now();
-		this.opening = true;
 		this.drawGrid();
 		this.fit();
 	}
@@ -154,7 +163,8 @@ export class SonarScene {
 	private createPoint(node: Node): Point {
 		const name = node.service.name;
 		const color = node.active ? ACTIVE : INACTIVE;
-		const side: Side = node.home.x < 0 ? 'left' : 'right';
+		const { side } = node;
+		const { width, height } = node.badge;
 		const view = new Container();
 
 		const halo = new Sprite({ texture: this.glow, anchor: 0.5, tint: color });
@@ -164,13 +174,11 @@ export class SonarScene {
 
 		const label = new Text({
 			text: name,
-			style: { fontFamily: FONT, fontSize: 11, fill: LABEL },
+			style: LABEL_STYLE,
 			resolution: window.devicePixelRatio * 2
 		});
 		label.alpha = node.active ? 0.9 : 0.45;
 		label.position.set(BADGE_PADDING.x, BADGE_PADDING.y);
-		const width = label.width + 2 * BADGE_PADDING.x;
-		const height = label.height + 2 * BADGE_PADDING.y;
 		const frame = new Graphics()
 			.roundRect(0, 0, width, height, height / 2)
 			.fill({ color: BADGE, alpha: node.active ? 0.85 : 0 })
@@ -196,7 +204,14 @@ export class SonarScene {
 		});
 		this.names.set(view, name);
 		this.pointLayer.addChild(view);
-		return { node, view, badge, size: { width, height }, side };
+		return {
+			node,
+			view,
+			badge,
+			size: { width, height },
+			side,
+			delay: (Math.hypot(node.x ?? 0, node.y ?? 0) / this.outerRadius()) * OPENING_SPREAD_MS
+		};
 	}
 
 	private hover(name: string | null) {
@@ -246,10 +261,10 @@ export class SonarScene {
 
 	private drawGrid() {
 		this.grid.clear();
-		const rings = this.layout?.rings ?? 1;
-		const outer = ringRadius(rings - 1);
-		for (let ring = 0; ring < rings; ring++) {
-			this.grid.circle(0, 0, ringRadius(ring)).stroke({ width: 1, color: GRID, alpha: 0.12 });
+		const radii = this.layout?.radii ?? [];
+		const outer = this.outerRadius();
+		for (const radius of radii) {
+			this.grid.circle(0, 0, radius).stroke({ width: 1, color: GRID, alpha: 0.12 });
 		}
 		for (let i = 0; i < 12; i++) {
 			const angle = (i / 12) * 2 * Math.PI;
@@ -260,30 +275,26 @@ export class SonarScene {
 		}
 	}
 
+	private outerRadius(): number {
+		return this.layout?.radii.at(-1) ?? RING_GAP;
+	}
+
 	/** Centers the whole stack in the screen, which also resets zoom and pan. */
 	private fit() {
 		const { width, height } = this.app.screen;
-		const radius = ringRadius((this.layout?.rings ?? 1) - 1) + LABEL_MARGIN;
+		const radius = this.outerRadius() + LABEL_MARGIN;
 		this.fitScale = Math.min(width, height) / (2 * radius);
 		this.world.position.set(width / 2, height / 2);
 		this.world.scale.set(this.fitScale);
 	}
 
-	/** Moves the points from the center towards their place, slowing down as they arrive. */
-	private open() {
-		if (!this.opening || !this.layout) return;
-		const progress = Math.min(1, (performance.now() - this.openedAt) / OPENING_MS);
-		const eased = 1 - (1 - progress) ** 3;
-		for (const node of this.layout.nodes) {
-			node.x = node.home.x * eased;
-			node.y = node.home.y * eased;
-		}
-		this.opening = progress < 1;
-	}
-
 	private draw() {
 		if (!this.layout) return;
-		this.open();
+		const opened = performance.now() - this.openedAt;
+		this.edges.alpha = Math.min(
+			1,
+			Math.max(0, (opened - OPENING_SPREAD_MS - POINT_FADE_MS) / LINK_FADE_MS)
+		);
 		const find = (name: string | null) =>
 			this.points.find(({ node }) => node.service.name === name)?.node;
 		const focus = find(this.hovered ?? this.selected);
@@ -309,10 +320,11 @@ export class SonarScene {
 				.stroke({ width: 3, color: ACTIVE, alpha: 1 });
 		}
 
-		for (const { node, view, badge } of this.points) {
+		for (const { node, view, badge, delay } of this.points) {
 			view.position.set(node.x ?? 0, node.y ?? 0);
 			const related = !focus || focus.neighbors.has(node.service.name) || node === pointed;
-			view.alpha = related ? 1 : DIMMED;
+			const shown = Math.min(1, Math.max(0, (opened - delay) / POINT_FADE_MS));
+			view.alpha = (related ? 1 : DIMMED) * shown;
 			// The card of the tracked service unfolds from its badge and takes its place.
 			badge.visible = node.service.name !== this.tracked;
 		}
@@ -368,6 +380,12 @@ export class SonarScene {
 		this.anchor = box;
 		this.options.onAnchor(box);
 	}
+}
+
+/** Size of the badge of service `name`, known before any badge is drawn so the layout makes room for it. */
+function badgeSize(name: string): Size {
+	const { width, height } = CanvasTextMetrics.measureText(name, LABEL_STYLE);
+	return { width: width + 2 * BADGE_PADDING.x, height: height + 2 * BADGE_PADDING.y };
 }
 
 function createGlowTexture(): Texture {
