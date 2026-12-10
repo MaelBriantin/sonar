@@ -13,7 +13,7 @@ use ts_rs::TS;
 
 use crate::{
     compose::{self, ServiceDetail, Stack},
-    live,
+    flows, live,
 };
 
 #[derive(Serialize, TS)]
@@ -28,6 +28,7 @@ pub fn router(root: Arc<Path>) -> Router {
         .route("/api/stack", get(stack))
         .route("/api/services/{name}", get(service))
         .route("/api/live", get(feed))
+        .route("/api/flows", get(traffic))
         .with_state(root)
 }
 
@@ -52,6 +53,18 @@ async fn feed(
         .await
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")))?;
     let events = live::feed(stack.name).map(|live| Event::default().json_data(live));
+    Ok(Sse::new(events).keep_alive(KeepAlive::default()))
+}
+
+/// The traffic between the services of the stack, as server-sent events: one `Flows` message
+/// a second.
+async fn traffic(
+    State(root): State<Arc<Path>>,
+) -> Result<Sse<impl Stream<Item = Result<Event, axum::Error>>>, (StatusCode, String)> {
+    let stack = compose::load(&root)
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")))?;
+    let events = flows::feed(stack.name).map(|flows| Event::default().json_data(flows));
     Ok(Sse::new(events).keep_alive(KeepAlive::default()))
 }
 

@@ -14,8 +14,8 @@ use tokio::sync::mpsc;
 use ts_rs::TS;
 
 /// The labels Docker Compose puts on the containers it runs.
-const PROJECT_LABEL: &str = "com.docker.compose.project";
-const SERVICE_LABEL: &str = "com.docker.compose.service";
+pub const PROJECT_LABEL: &str = "com.docker.compose.project";
+pub const SERVICE_LABEL: &str = "com.docker.compose.service";
 /// What Docker gives a time that never came, such as the start of a container never started.
 const NO_TIME: &str = "0001-01-01T00:00:00Z";
 
