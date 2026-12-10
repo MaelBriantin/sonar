@@ -879,9 +879,17 @@ export class SonarScene {
 			const glow = (this.now - start - TRACE_MS) / ARRIVAL_MS;
 			if (glow < 1) arrivals.push({ node: to, glow, depth });
 		}
+		// Violet when the pinned service and the one pointed at only talk, as their link on the map.
+		const pointedColor = this.layout.links.some(
+			({ source, target, observed }) =>
+				observed &&
+				((source === focus && target === pointed) || (source === pointed && target === focus))
+		)
+			? OBSERVED.color
+			: ACTIVE;
 		if (focus && pointed) {
 			this.line(focus, pointed);
-			this.edges.stroke({ width: 3 * line, color: ACTIVE, alpha: 1 });
+			this.edges.stroke({ width: 3 * line, color: pointedColor, alpha: 1 });
 		}
 		this.drawTraffic(focus, this.edges.alpha);
 
@@ -984,8 +992,8 @@ export class SonarScene {
 			const { x, y } = this.at(pointed);
 			this.pointer
 				.circle(x, y, pulse)
-				.fill({ color: ACTIVE, alpha: 0.12 })
-				.stroke({ width: 2 * unzoom, color: ACTIVE, alpha: 0.95 });
+				.fill({ color: pointedColor, alpha: 0.12 })
+				.stroke({ width: 2 * unzoom, color: pointedColor, alpha: 0.95 });
 		}
 		this.moveAnchors(
 			this.tracked.flatMap((name) => {
