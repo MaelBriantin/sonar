@@ -11,7 +11,8 @@
 		isShifted,
 		placeCard,
 		type Obstacles,
-		type Offset
+		type Offset,
+		type Rect
 	} from './sonar/placement';
 	import type { BadgeBox } from './sonar/scene';
 	import { dependents, isActive, routes } from './stack';
@@ -28,6 +29,7 @@
 		onpoint,
 		ondetails,
 		onclose,
+		oncover,
 		hidden
 	}: {
 		stack: Stack;
@@ -39,6 +41,8 @@
 		onpoint: (name: string | null) => void;
 		ondetails: () => void;
 		onclose: () => void;
+		/** Where the card is on screen while it shows, for the map to keep badges out from under it. */
+		oncover: (rect: Rect | null) => void;
 		/** Out of sight behind the details, yet kept: showing it again replays no unfolding. */
 		hidden: boolean;
 	} = $props();
@@ -84,6 +88,11 @@
 		const size = { width: WIDTH, height };
 		const screen = { width: innerWidth, height: innerHeight };
 		if (height > 0 && isShifted(anchor, offset, size, screen)) place(height);
+	});
+
+	$effect(() => {
+		oncover(hidden || height === 0 ? null : { x: rect.x, y: rect.y, width: WIDTH, height });
+		return () => oncover(null);
 	});
 
 	let unfolded = false;

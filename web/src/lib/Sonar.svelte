@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { Obstacles } from './sonar/placement';
+	import type { Obstacles, Rect } from './sonar/placement';
 	import { SonarScene, type BadgeBox } from './sonar/scene';
 	import type { Stack } from './types/Stack';
 
@@ -9,6 +9,7 @@
 		selected,
 		tracked,
 		pointed,
+		cover,
 		onselect,
 		onanchors
 	}: {
@@ -16,6 +17,8 @@
 		selected: string | null;
 		tracked: string[];
 		pointed: string | null;
+		/** Where the open card is on screen, if one is. */
+		cover: Rect | null;
 		onselect: (name: string | null) => void;
 		onanchors: (boxes: BadgeBox[]) => void;
 	} = $props();
@@ -57,6 +60,10 @@
 
 	$effect(() => {
 		scene?.point(pointed);
+	});
+
+	$effect(() => {
+		scene?.cover(cover);
 	});
 </script>
 

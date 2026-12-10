@@ -2,6 +2,7 @@
 	import ServiceCard from './lib/ServiceCard.svelte';
 	import ServiceDetails from './lib/ServiceDetails.svelte';
 	import Sonar from './lib/Sonar.svelte';
+	import type { Rect } from './lib/sonar/placement';
 	import type { BadgeBox } from './lib/sonar/scene';
 	import type { Stack } from './lib/types/Stack';
 
@@ -15,6 +16,8 @@
 	let anchors = $state<BadgeBox[]>([]);
 	let sonar = $state<Sonar>();
 	let pointed = $state<string | null>(null);
+	/** Where the open card is on screen. */
+	let cover = $state<Rect | null>(null);
 	/** The service whose details are open, over the whole map. */
 	let details = $state<string | null>(null);
 	const shown = $derived(selected === null ? [] : [selected]);
@@ -34,6 +37,7 @@
 		{selected}
 		tracked={shown}
 		{pointed}
+		{cover}
 		onselect={select}
 		onanchors={(boxes) => (anchors = boxes)}
 	/>
@@ -53,6 +57,7 @@
 				onpoint={(point) => (pointed = point)}
 				ondetails={() => (details = name)}
 				onclose={() => select(null)}
+				oncover={(rect) => (cover = rect)}
 				hidden={details !== null}
 			/>
 		{/if}

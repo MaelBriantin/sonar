@@ -9,7 +9,7 @@ import {
 	Texture,
 	type FederatedPointerEvent
 } from 'pixi.js';
-import type { Obstacles } from './placement';
+import type { Obstacles, Rect } from './placement';
 import { ROLE_COLOR, techIcon, techRole } from '../tech';
 import type { Service } from '../types/Service';
 import type { Stack } from '../types/Stack';
@@ -96,6 +96,8 @@ interface Point {
 	delay: number;
 	/** Whether there is room for its badge at this zoom. */
 	placed: boolean;
+	/** Whether its badge went over to the other side of the point, out from under the open card. */
+	flipped: boolean;
 	halo: Sprite;
 	/** How bright its halo is, before twinkling. */
 	brightness: number;
@@ -131,6 +133,8 @@ export class SonarScene {
 	private readonly names = new Map<Container, string>();
 	private hovered: string | null = null;
 	private tracked: string[] = [];
+	/** Where the open card is on screen: the badges it would hide move out from under it. */
+	private covered: Rect | null = null;
 	private pointed: string | null = null;
 	private openedAt = 0;
 	private readonly pointer = new Graphics();
@@ -255,6 +259,10 @@ export class SonarScene {
 		this.tracked = names;
 	}
 
+	cover(rect: Rect | null) {
+		this.covered = rect;
+	}
+
 	destroy() {
 		this.layout?.simulation.stop();
 		this.glow.destroy(true);
@@ -314,6 +322,7 @@ export class SonarScene {
 			side,
 			delay: (Math.hypot(node.x ?? 0, node.y ?? 0) / this.outerRadius()) * OPENING_SPREAD_MS,
 			placed: true,
+			flipped: false,
 			halo,
 			brightness
 		};
@@ -700,7 +709,8 @@ export class SonarScene {
 	 * center out. Hovering changes nothing here, or badges would come and go under the pointer.
 	 */
 	private placeBadges() {
-		const view = `${this.world.x},${this.world.y},${this.world.scale.x}`;
+		const cover = this.covered && Object.values(this.covered).join(',');
+		const view = `${this.world.x},${this.world.y},${this.world.scale.x},${cover}`;
 		if (view === this.placedFor) return;
 		this.placedFor = view;
 		const order = [...this.points].sort(
@@ -709,22 +719,67 @@ export class SonarScene {
 				a.node.ring - b.node.ring ||
 				a.node.service.name.localeCompare(b.node.service.name)
 		);
+		const overlap = (a: Rect, b: Rect) =>
+			a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 		const taken: BadgeBox[] = [];
+		/** Badges under the open card, to move out from under it once the others have their place. */
+		const covered: Point[] = [];
 		for (const point of order) {
+			this.flip(point, false);
 			const box = this.screenBox(point);
-			point.placed = taken.every(
-				(other) =>
-					box.x >= other.x + other.width ||
-					other.x >= box.x + box.width ||
-					box.y >= other.y + other.height ||
-					other.y >= box.y + box.height
-			);
+			// The badge the card unfolds from stays where it is: the card takes its place.
+			const tracked = this.tracked.includes(point.node.service.name);
+			if (this.covered && !tracked && overlap(box, this.covered)) {
+				point.placed = false;
+				covered.push(point);
+				continue;
+			}
+			point.placed = taken.every((other) => !overlap(box, other));
 			if (point.placed) taken.push(box);
+		}
+		// Only into room nobody uses: no badge, no point, and out of the card.
+		const scale = this.world.scale.x;
+		const dots = this.points.map(({ node }) => {
+			const { x, y } = this.at(node);
+			const reach = 4;
+			return {
+				node,
+				rect: {
+					x: this.world.x + x * scale - reach,
+					y: this.world.y + y * scale - reach,
+					width: 2 * reach,
+					height: 2 * reach
+				}
+			};
+		});
+		for (const point of covered) {
+			this.flip(point, true);
+			const box = this.screenBox(point);
+			point.placed =
+				!(this.covered && overlap(box, this.covered)) &&
+				taken.every((other) => !overlap(box, other)) &&
+				dots.every(({ node, rect }) => node === point.node || !overlap(box, rect));
+			if (point.placed) taken.push(box);
+			else this.flip(point, false);
 		}
 	}
 
+	/** Puts the badge of `point` on the side of the point it was laid out on, or on the other one. */
+	private flip(point: Point, flipped: boolean) {
+		point.flipped = flipped;
+		const { width, height } = point.size;
+		const side = this.sideOf(point);
+		point.badge.position.set(side === 'right' ? BADGE_GAP : -BADGE_GAP - width, -height / 2);
+	}
+
+	private sideOf({ side, flipped }: Point): Side {
+		if (!flipped) return side;
+		return side === 'right' ? 'left' : 'right';
+	}
+
 	/** Where the badge of `point` is on screen, shown or not. */
-	private screenBox({ node, badge, size, side }: Point): BadgeBox {
+	private screenBox(point: Point): BadgeBox {
+		const { node, badge, size } = point;
 		const scale = this.world.scale.x;
 		return {
 			name: node.service.name,
@@ -732,7 +787,7 @@ export class SonarScene {
 			y: this.world.y + this.at(node).y * scale + badge.y,
 			width: size.width,
 			height: size.height,
-			side
+			side: this.sideOf(point)
 		};
 	}
 
