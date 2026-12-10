@@ -367,7 +367,8 @@
 		padding: 0;
 		border: 1px solid var(--line);
 		border-radius: 12px;
-		background: rgb(8 12 22 / 0.94);
+		background: rgb(8 12 22 / 0.72);
+		backdrop-filter: blur(16px);
 		box-shadow: 0 24px 80px rgb(0 0 0 / 0.6);
 		color: inherit;
 		font-size: 13px;
@@ -396,8 +397,11 @@
 	}
 
 	/* Text lines up on its baseline, which would lift the icon: it centers itself instead. */
-	header > :global(svg) {
+	header > :global(svg),
+	header > .dot {
 		align-self: center;
+		/* On the lowercase letters of the name, which sit below the middle of its line. */
+		translate: 0 1px;
 	}
 
 	header {
@@ -554,8 +558,11 @@
 	.reveal {
 		grid-column: 2;
 	}
+	/* The whole height of its row takes the click, not only the icon. */
 	.fold {
-		align-self: start;
+		align-self: stretch;
+		display: flex;
+		align-items: flex-start;
 		padding-top: 2px;
 		color: var(--muted);
 		transition: transform 120ms;

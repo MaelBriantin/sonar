@@ -302,6 +302,12 @@
 		box-shadow: none;
 	}
 
+	/* Centered on the lowercase letters of the name, which sit below the middle of its line. */
+	header > :global(svg),
+	.dot {
+		translate: 0 1px;
+	}
+
 	h2 {
 		flex: 1;
 		margin: 0;

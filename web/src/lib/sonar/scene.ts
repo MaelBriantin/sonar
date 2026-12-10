@@ -39,6 +39,8 @@ const ICON_RESOLUTION = 96;
 const FONT = 'JetBrains Mono';
 /** Pixels kept free around the map when it fits the screen. */
 const SCREEN_MARGIN = 24;
+/** Height of the middle of lowercase letters above the baseline, in ems. */
+const X_MIDDLE = 0.27;
 const LABEL_STYLE = new TextStyle({ fontFamily: FONT, fontSize: 12, fill: LABEL });
 /** Opacity of what is not related to the service under focus. */
 const DIMMED = 0.12;
@@ -247,7 +249,10 @@ export class SonarScene {
 		const icon = this.iconSprite(node.service.tech);
 		if (icon) {
 			icon.alpha = label.alpha;
-			icon.position.set(BADGE_PADDING.x, (height - ICON_SIZE) / 2);
+			// Names are mostly lowercase, whose middle sits below the middle of the line.
+			const { ascent } = CanvasTextMetrics.measureText(name, LABEL_STYLE).fontProperties;
+			const middle = BADGE_PADDING.y + ascent - X_MIDDLE * LABEL_STYLE.fontSize;
+			icon.position.set(BADGE_PADDING.x, middle - ICON_SIZE / 2);
 		}
 		label.position.set(BADGE_PADDING.x + (icon ? ICON_SIZE + ICON_GAP : 0), BADGE_PADDING.y);
 		const frame = new Graphics()
