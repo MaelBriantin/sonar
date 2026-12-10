@@ -27,6 +27,7 @@
 	import { cubicOut } from 'svelte/easing';
 	import { fade } from 'svelte/transition';
 	import { serviceDetail } from './api';
+	import { describe, signal, type LiveView } from './live';
 	import { isOverridden } from './origins';
 	import ServiceDetails from './ServiceDetails.svelte';
 	import { ROLE_COLOR, techIcon, techRole } from './tech';
@@ -55,6 +56,7 @@
 		stack,
 		service,
 		anchor,
+		live,
 		obstacles,
 		onselect,
 		onpoint,
@@ -64,6 +66,8 @@
 		stack: Stack;
 		service: Service;
 		anchor: BadgeBox;
+		/** What the containers are doing, once the live feed has spoken. */
+		live: LiveView | null;
 		obstacles: () => Obstacles;
 		onselect: (name: string) => void;
 		/** The service a chip is hovered for, to single it out on the map. */
@@ -81,6 +85,8 @@
 	const BORDER = 1;
 	const UNFOLD_MS = 160;
 	const GROW_MS = 220;
+	/** How often the time since the last change of the containers moves on. */
+	const TICK_MS = 15_000;
 	/** How long the card takes to slide over to a new place, as zooming or panning pushed it. */
 	const SLIDE_MS = 250;
 	/** Room left between the star and the line that ties a moved card to it. */
@@ -109,6 +115,14 @@
 	let size = $state({ width: 0, height: 0 });
 
 	const detail = $derived(serviceDetail(service.name));
+	/** What the containers of the service are doing, when Docker says. */
+	const running = $derived(live?.available ? live.services.get(service.name) : undefined);
+	/** Ticks, for how long ago a change was to stay true. */
+	let now = $state(Date.now());
+	$effect(() => {
+		const timer = setInterval(() => (now = Date.now()), TICK_MS);
+		return () => clearInterval(timer);
+	});
 	const active = $derived(isActive(service));
 	const icon = $derived(techIcon(service.tech));
 	const usedBy = $derived(dependents(stack, service.name));
@@ -448,6 +462,13 @@
 			{#if expanded}
 				<ServiceDetails {detail} />
 			{:else}
+				<!-- A service turned off in Compose has no containers to speak of, unless some remain. -->
+				{#if live?.available && (active || running)}
+					{@const alert = signal(running)}
+					<p class="state" class:trouble={alert === 'trouble'} class:waiting={alert === 'waiting'}>
+						{describe(running, now)}
+					</p>
+				{/if}
 				<!-- An enabled service says so by the color of its dot alone. -->
 				{#if service.profiles.length > 0}
 					<p class="state">profile {service.profiles.join(', ')}</p>
@@ -764,6 +785,14 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	.state.trouble {
+		color: var(--danger);
+	}
+
+	.state.waiting {
+		color: #fbbf24;
 	}
 
 	dl {

@@ -10,6 +10,7 @@ import {
 	type FederatedPointerEvent
 } from 'pixi.js';
 import type { Obstacles, Rect } from './placement';
+import { isUp, signal, type LiveView } from '../live';
 import { ROLE_COLOR, techIcon, techRole } from '../tech';
 import type { Service } from '../types/Service';
 import type { Stack } from '../types/Stack';
@@ -28,6 +29,13 @@ const BACKGROUND = 0x05070d;
 const GRID = 0x5b7fa6;
 const ACTIVE = 0x7dd3fc;
 const INACTIVE = 0x64748b;
+/** What calls for attention around a star, from what its containers are doing. */
+const SIGNAL = { trouble: 0xf87171, waiting: 0xfbbf24 };
+/** How much of its glow a star keeps while its service has no container running. */
+const OUT_GLOW = 0.15;
+/** The ring a star gives off once, when what its containers are doing changes. */
+const CHANGE_MS = 900;
+const CHANGE_REACH = 18;
 const LABEL = 0xc8d3e6;
 const BADGE = 0x0b1220;
 const BADGE_PADDING = { x: 7, y: 3 };
@@ -98,6 +106,9 @@ interface Point {
 	/** Where its badge set off from when it last went over to the other side, and when. */
 	crossing: { from: number; at: number } | null;
 	halo: Sprite;
+	core: Graphics;
+	/** Radius of its core, on screen. */
+	radius: number;
 	/** How bright its halo is, before twinkling. */
 	brightness: number;
 }
@@ -123,6 +134,12 @@ export class SonarScene {
 	private readonly rings = new Graphics();
 	private readonly edges = new Graphics();
 	private readonly selection = new Graphics();
+	/** Rings around the stars whose containers call for attention. */
+	private readonly signals = new Graphics();
+	/** What Docker says of the containers, once the live feed has spoken. */
+	private live: LiveView | null = null;
+	/** When what the containers of each service do last changed, and the color it changed to. */
+	private readonly changes = new Map<string, { at: number; color: number }>();
 	private readonly pointLayer = new Container();
 	private readonly glow = createGlowTexture();
 	/** One texture per icon, shared by the services that run the same thing. */
@@ -162,7 +179,14 @@ export class SonarScene {
 		private readonly app: Application,
 		private readonly options: SceneOptions
 	) {
-		this.world.addChild(this.rings, this.edges, this.selection, this.pointer, this.pointLayer);
+		this.world.addChild(
+			this.rings,
+			this.edges,
+			this.signals,
+			this.selection,
+			this.pointer,
+			this.pointLayer
+		);
 		app.stage.addChild(this.world);
 		app.renderer.on('resize', () => this.fit());
 		app.ticker.add(() => this.draw());
@@ -257,6 +281,29 @@ export class SonarScene {
 		this.covered = rect;
 	}
 
+	/**
+	 * Shows what the containers are doing: a star whose service runs nothing goes out, and one
+	 * whose service calls for attention gets a ring. A star whose service changed flares once.
+	 */
+	showLive(view: LiveView) {
+		const before = this.live?.available ? this.live.services : null;
+		this.live = view;
+		if (!before || !view.available) return;
+		for (const [name, state] of view.services) {
+			const was = before.get(name);
+			if (
+				was?.status === state.status &&
+				was.health === state.health &&
+				was.running === state.running
+			) {
+				continue;
+			}
+			const alert = signal(state);
+			const color = alert ? SIGNAL[alert] : isUp(state) ? ACTIVE : INACTIVE;
+			this.changes.set(name, { at: this.now, color });
+		}
+	}
+
 	destroy() {
 		this.layout?.simulation.stop();
 		this.glow.destroy(true);
@@ -277,9 +324,8 @@ export class SonarScene {
 		halo.width = halo.height = (node.active ? 44 : 28) * star;
 		const brightness = node.active ? 0.55 : 0.3;
 		halo.alpha = brightness;
-		const core = new Graphics()
-			.circle(0, 0, (node.active ? 3.5 : 2.5) * star)
-			.fill({ color, alpha: 1 });
+		const radius = (node.active ? 3.5 : 2.5) * star;
+		const core = new Graphics().circle(0, 0, radius).fill({ color, alpha: 1 });
 
 		const label = new Text({
 			text: name,
@@ -319,6 +365,8 @@ export class SonarScene {
 			flipped: false,
 			crossing: null,
 			halo,
+			core,
+			radius,
 			brightness
 		};
 
@@ -589,8 +637,15 @@ export class SonarScene {
 		const unzoom = 1 / this.world.scale.x;
 		this.placeBadges();
 		for (const point of this.points) this.cross(point);
-		for (const { node, view, badge, delay, placed, halo, brightness } of this.points) {
-			if (node.active) halo.alpha = brightness * this.twinkle(node);
+		const live = this.live?.available ? this.live.services : null;
+		this.signals.clear();
+		for (const { node, view, badge, delay, placed, halo, core, radius, brightness } of this
+			.points) {
+			const name = node.service.name;
+			// A service turned on in Compose that runs nothing keeps its color, without its light.
+			const out = node.active && live !== null && !isUp(live.get(name));
+			if (node.active) halo.alpha = brightness * (out ? OUT_GLOW : this.twinkle(node));
+			core.alpha = out ? 0.45 : 1;
 			const { x, y } = this.at(node);
 			view.position.set(x, y);
 			view.scale.set(unzoom);
@@ -605,6 +660,22 @@ export class SonarScene {
 					: DIMMED;
 			const shown = Math.min(1, Math.max(0, (opened - delay) / POINT_FADE_MS));
 			view.alpha = lit * shown;
+			const alert = live && signal(live.get(name));
+			if (alert) {
+				this.signals
+					.circle(x, y, (radius + 4) * unzoom)
+					.stroke({ width: 1.5 * unzoom, color: SIGNAL[alert], alpha: 0.9 * view.alpha });
+			}
+			const change = this.changes.get(name);
+			const progress = change && (this.now - change.at) / CHANGE_MS;
+			if (change && progress !== undefined && progress < 1) {
+				const reach = 1 - (1 - progress) ** 3;
+				this.signals
+					.circle(x, y, (radius + 4 + CHANGE_REACH * reach) * unzoom)
+					.stroke({ width: 1.5 * unzoom, color: change.color, alpha: 0.8 * (1 - progress) });
+			} else if (change) {
+				this.changes.delete(name);
+			}
 			// The card of the tracked service unfolds from its badge and takes its place.
 			badge.visible = !this.tracked.includes(node.service.name) && placed;
 		}

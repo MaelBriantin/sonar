@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import type { LiveView } from './live';
 	import type { Obstacles, Rect } from './sonar/placement';
 	import { SonarScene, type BadgeBox } from './sonar/scene';
 	import type { Stack } from './types/Stack';
@@ -10,6 +11,7 @@
 		tracked,
 		pointed,
 		cover,
+		live,
 		onselect,
 		onanchors
 	}: {
@@ -19,6 +21,8 @@
 		pointed: string | null;
 		/** Where the open card is on screen, if one is. */
 		cover: Rect | null;
+		/** What the containers are doing, once the live feed has spoken. */
+		live: LiveView | null;
 		onselect: (name: string | null) => void;
 		onanchors: (boxes: BadgeBox[]) => void;
 	} = $props();
@@ -64,6 +68,10 @@
 
 	$effect(() => {
 		scene?.cover(cover);
+	});
+
+	$effect(() => {
+		if (live) scene?.showLive(live);
 	});
 </script>
 
