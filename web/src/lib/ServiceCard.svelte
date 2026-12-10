@@ -22,6 +22,7 @@
 	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import Minus from '@lucide/svelte/icons/minus';
 	import Plus from '@lucide/svelte/icons/plus';
+	import X from '@lucide/svelte/icons/x';
 	import { flushSync, untrack } from 'svelte';
 	import { cubicOut } from 'svelte/easing';
 	import { fade } from 'svelte/transition';
@@ -182,14 +183,19 @@
 		};
 	}
 
-	/** The size the card grows to: the one last given to it by hand, else as large as allowed. */
+	/** The size the card grows to: the one last given to it by hand, else as large as there is room. */
 	function growth() {
 		right = rect.x + WIDTH / 2 >= point.x;
-		const wanted = keptSize(service.name) ?? {
+		const kept = keptSize(service.name);
+		const wanted = kept ?? {
 			width: SIZE.width,
 			height: Math.min(SIZE.height, SIZE.share * innerHeight)
 		};
-		const space = room({ x: rect.x, y: rect.y, width: WIDTH });
+		// A size given by hand is kept whole, the card moving over to fit it on screen. Otherwise the
+		// card grows as far as it can without moving its header.
+		const space = kept
+			? { width: innerWidth - 2 * MARGIN, height: innerHeight - 2 * MARGIN }
+			: room({ x: rect.x, y: rect.y, width: WIDTH });
 		size = {
 			width: clamp(wanted.width, WIDTH, space.width),
 			height: clamp(wanted.height, height, space.height)
@@ -403,7 +409,7 @@
 			>
 				{#if expanded}<Minus size={16} />{:else}<Plus size={16} />{/if}
 			</button>
-			<button class="close" onclick={onclose} aria-label="Close">×</button>
+			<button class="close" onclick={onclose} aria-label="Close"><X size={16} /></button>
 		</header>
 
 		<div class="body" bind:this={body}>
@@ -711,8 +717,7 @@
 	}
 
 	.close {
-		font-size: 18px;
-		line-height: 1;
+		display: flex;
 		color: var(--muted);
 	}
 
