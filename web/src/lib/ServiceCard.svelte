@@ -6,6 +6,7 @@
 	import { isOverridden } from './origins';
 	import { ROLE_COLOR, techIcon, techRole } from './tech';
 	import TechIcon from './TechIcon.svelte';
+	import { tooltip } from './tooltip';
 	import {
 		cardRect,
 		defaultOffset,
@@ -164,7 +165,7 @@
 			></span>
 			{#if icon}<TechIcon {icon} size={15} />{/if}
 			<h2>{service.name}</h2>
-			<button class="more" onclick={ondetails} aria-label="See more" title="See more">
+			<button class="more" onclick={ondetails} aria-label="See more" {@attach tooltip('See more')}>
 				<Plus size={16} />
 			</button>
 			<button class="close" onclick={onclose} aria-label="Close">×</button>

@@ -16,6 +16,7 @@
 	import { isActive } from './stack';
 	import { ROLE_COLOR, techIcon, techRole } from './tech';
 	import TechIcon from './TechIcon.svelte';
+	import { tooltip } from './tooltip';
 	import type { Entry } from './types/Entry';
 	import type { Origin } from './types/Origin';
 	import type { Service } from './types/Service';
@@ -261,7 +262,7 @@
 			onclick={() => fold(entry)}
 			aria-expanded={open}
 			aria-label={open ? 'Fold' : 'Unfold'}
-			title={open ? 'Fold' : 'Unfold'}
+			{@attach tooltip(open ? 'Fold' : 'Unfold')}
 		>
 			<ChevronRight size={14} />
 		</button>
@@ -273,7 +274,7 @@
 {#snippet actions(entry: Entry)}
 	<span class="actions">
 		{#if entry.value !== null}
-			<button class="copy" onclick={() => copy(entry)} aria-label="Copy" title="Copy">
+			<button class="copy" onclick={() => copy(entry)} aria-label="Copy" {@attach tooltip('Copy')}>
 				{#if copied === entryId(entry)}<Check size={15} />{:else}<Copy size={15} />{/if}
 			</button>
 		{/if}
@@ -282,7 +283,7 @@
 				class="reveal"
 				onclick={() => toggle(entry)}
 				aria-label={hidden(entry) ? 'Show' : 'Hide'}
-				title={hidden(entry) ? 'Show' : 'Hide'}
+				{@attach tooltip(hidden(entry) ? 'Show' : 'Hide')}
 			>
 				{#if hidden(entry)}<Eye size={15} />{:else}<EyeOff size={15} />{/if}
 			</button>
@@ -368,7 +369,7 @@
 				{#if service.image}image {service.image}{:else if service.build}build {service.build}{/if}
 			</span>
 			<!-- In the place of "see more" on the card: going from one to the other is one click. -->
-			<button class="less" onclick={close} aria-label="See less" title="See less">
+			<button class="less" onclick={close} aria-label="See less" {@attach tooltip('See less')}>
 				<Minus size={16} />
 			</button>
 			<button class="close" onclick={dismiss} aria-label="Close">×</button>
@@ -456,7 +457,7 @@
 								{@render actions(entry)}
 								<span class="muted line">
 									:{last(entry)?.line}
-									{#if entry.origins.length > 1}<span title="overridden">↺</span>{/if}
+									{#if entry.origins.length > 1}<span {@attach tooltip('overridden')}>↺</span>{/if}
 								</span>
 							</div>
 						{/each}
