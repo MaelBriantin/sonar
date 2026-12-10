@@ -143,7 +143,8 @@ export class SonarScene {
 		scale: number;
 		at: number;
 	} | null = null;
-	private trace: { focus: Node; at: number; links: Trace[] } | null = null;
+	/** The path lit from the pinned service, each link with when it starts drawing itself. */
+	private trace: { focus: Node; links: (Trace & { start: number })[] } | null = null;
 	/** The time of the frame being drawn. */
 	private now = 0;
 	/**
@@ -488,6 +489,30 @@ export class SonarScene {
 		return 1 - (TWINKLE_DEPTH * (1 + Math.sin(2 * Math.PI * (this.now / period + phase)))) / 2;
 	}
 
+	/**
+	 * When each link of a new path starts drawing: the links the path on screen already shows stay
+	 * as they are, and the others draw out from them, one step after another.
+	 */
+	private schedule(links: Trace[]): (Trace & { start: number })[] {
+		const key = (a: Node, b: Node) => [a.service.name, b.service.name].sort().join(' ');
+		const shown = new Set(
+			(this.trace?.links ?? [])
+				.filter(({ start }) => this.now - start >= TRACE_MS)
+				.map(({ from, to }) => key(from, to))
+		);
+		/** How many links have to draw before the path reaches each point. */
+		const steps = new Map<Node, number>();
+		return links.map((link) => {
+			const before = steps.get(link.from) ?? 0;
+			if (shown.has(key(link.from, link.to))) {
+				steps.set(link.to, before);
+				return { ...link, start: -Infinity };
+			}
+			steps.set(link.to, before + 1);
+			return { ...link, start: this.now + before * TRACE_MS };
+		});
+	}
+
 	private line(source: Node, target: Node) {
 		const from = this.at(source);
 		const to = this.at(target);
@@ -555,7 +580,7 @@ export class SonarScene {
 		const pointed = find(this.pointed);
 		this.glideTo(find(this.glide?.name ?? null));
 		if (focus !== this.trace?.focus) {
-			this.trace = focus ? { focus, at: this.now, links: this.traceFrom(focus) } : null;
+			this.trace = focus ? { focus, links: this.schedule(this.traceFrom(focus)) } : null;
 		}
 
 		this.edges.clear();
@@ -575,8 +600,7 @@ export class SonarScene {
 		/** The points the path has reached, with how many steps away they are. */
 		const reached = new Map<Node, number>();
 		const arrivals: { node: Node; glow: number; alpha: number }[] = [];
-		for (const { from, to, level } of this.trace?.links ?? []) {
-			const start = (this.trace?.at ?? 0) + (level - 1) * TRACE_MS;
+		for (const { from, to, level, start } of this.trace?.links ?? []) {
 			const progress = Math.min(1, (this.now - start) / TRACE_MS);
 			if (progress <= 0) continue;
 			const alpha = Math.max(TRACE_FLOOR, 0.7 * TRACE_FADE ** (level - 1));
