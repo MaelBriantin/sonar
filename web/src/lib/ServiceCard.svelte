@@ -128,6 +128,8 @@
 	const active = $derived(isActive(service));
 	/** How the service stands, as its star on the map shows it. */
 	const condition = $derived(conditionOf(live, service.name, active));
+	/** The color of how the service stands: its border and its tether take it, as its star does. */
+	const tint = $derived(condition ? CONDITION_COLOR[condition] : 'var(--muted)');
 	const icon = $derived(techIcon(service.tech));
 	const usedBy = $derived(dependents(stack, service.name));
 	const urls = $derived(routes(service));
@@ -417,7 +419,7 @@
 <svelte:window bind:innerWidth bind:innerHeight onkeydown={(e) => e.key === 'Escape' && escape()} />
 
 {#if tether}
-	<svg class="tether" transition:fade={{ duration: 150 }} aria-hidden="true">
+	<svg class="tether" style:--state={tint} transition:fade={{ duration: 150 }} aria-hidden="true">
 		<line x1={tether.x1} y1={tether.y1} x2={tether.x2} y2={tether.y2} />
 	</svg>
 {/if}
@@ -430,6 +432,7 @@
 	style:top="{box.y}px"
 	style:width={expanded ? `${box.width}px` : null}
 	style:height={expanded ? `${box.height}px` : null}
+	style:--state={tint}
 	transition:unfold|global={anchor}
 >
 	<div
@@ -579,7 +582,8 @@
 		position: fixed;
 		overflow: hidden;
 		background: rgb(8 12 22 / 0.82);
-		border: 1px solid rgb(125 211 252 / 0.3);
+		border: 1px solid color-mix(in srgb, var(--state) 30%, transparent);
+		transition: border-color 300ms;
 		border-radius: 10px;
 		box-shadow: 0 12px 40px rgb(0 0 0 / 0.55);
 		backdrop-filter: blur(8px);
@@ -626,7 +630,8 @@
 
 	/* Dashed, so that it does not pass for a link between services. */
 	.tether line {
-		stroke: rgb(125 211 252 / 0.4);
+		stroke: color-mix(in srgb, var(--state) 40%, transparent);
+		transition: stroke 300ms;
 		stroke-width: 1;
 		stroke-dasharray: 3 4;
 	}

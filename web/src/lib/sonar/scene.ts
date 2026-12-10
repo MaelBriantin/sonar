@@ -314,6 +314,12 @@ export class SonarScene {
 		}
 	}
 
+	/** The color of how the service of `node` stands, as its star shows it. */
+	private colorOf(node: Node): ColorSource {
+		const condition = conditionOf(this.live, node.service.name, node.active);
+		return condition ? CONDITION_COLOR[condition] : INACTIVE;
+	}
+
 	destroy() {
 		this.layout?.simulation.stop();
 		this.glow.destroy(true);
@@ -663,7 +669,7 @@ export class SonarScene {
 			const name = node.service.name;
 			// The color says how the service stands; a hollow star, that it runs nothing.
 			const condition = conditionOf(this.live, name, node.active);
-			const color = condition ? CONDITION_COLOR[condition] : INACTIVE;
+			const color = this.colorOf(node);
 			const hollow = condition !== null && isHollow(this.live, name);
 			const alert = condition === 'trouble' || condition === 'waiting';
 			core.visible = !hollow;
@@ -713,7 +719,7 @@ export class SonarScene {
 			const { x, y } = this.at(selected);
 			this.selection
 				.circle(x, y, 11 * unzoom)
-				.stroke({ width: 1.5 * unzoom, color: ACTIVE, alpha: 0.9 });
+				.stroke({ width: 1.5 * unzoom, color: this.colorOf(selected), alpha: 0.9 });
 		}
 		for (const { node, glow } of arrivals) {
 			const { x, y } = this.at(node);
@@ -725,16 +731,17 @@ export class SonarScene {
 		const flare = this.flare && (this.now - this.flare.at) / FLARE_MS;
 		if (flared && flare !== null && flare < 1) {
 			const { x, y } = this.at(flared);
+			const color = this.colorOf(flared);
 			const reach = 1 - (1 - flare) ** 3;
 			const spike = (8 + FLARE_REACH * reach) * unzoom;
 			this.selection
 				.circle(x, y, (4 + (FLARE_REACH / 2) * reach) * unzoom)
-				.fill({ color: ACTIVE, alpha: 0.25 * (1 - flare) })
+				.fill({ color, alpha: 0.25 * (1 - flare) })
 				.moveTo(x - spike, y)
 				.lineTo(x + spike, y)
 				.moveTo(x, y - spike)
 				.lineTo(x, y + spike)
-				.stroke({ width: unzoom, color: ACTIVE, alpha: 0.8 * (1 - flare) });
+				.stroke({ width: unzoom, color, alpha: 0.8 * (1 - flare) });
 		}
 		this.pointer.clear();
 		if (pointed) {
