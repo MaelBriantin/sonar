@@ -119,7 +119,7 @@ function candidates(anchor: BadgeBox, size: { width: number; height: number }): 
 	];
 }
 
-function clamp(value: number, min: number, max: number) {
+export function clamp(value: number, min: number, max: number) {
 	return Math.max(min, Math.min(value, max));
 }
 

@@ -1,8 +1,14 @@
+<script module lang="ts">
+	/** The size the grown card was last given by hand: the next one grows to it too. */
+	let kept: { width: number; height: number } | null = null;
+</script>
+
 <script lang="ts">
 	import Minus from '@lucide/svelte/icons/minus';
 	import Plus from '@lucide/svelte/icons/plus';
 	import { flushSync, untrack } from 'svelte';
 	import { cubicOut } from 'svelte/easing';
+	import { fade } from 'svelte/transition';
 	import { serviceDetail } from './api';
 	import { isOverridden } from './origins';
 	import ServiceDetails from './ServiceDetails.svelte';
@@ -11,6 +17,7 @@
 	import { tooltip } from './tooltip';
 	import {
 		cardRect,
+		clamp,
 		defaultOffset,
 		isShifted,
 		placeCard,
@@ -52,9 +59,11 @@
 	const BORDER = 1;
 	const UNFOLD_MS = 160;
 	const GROW_MS = 220;
-	/** Room kept between the grown card and the edges of the window. */
-	const MARGIN = 24;
-	/** The size of the grown card at most. */
+	/** Room left between the star and the line that ties a moved card to it. */
+	const TETHER_GAP = 7;
+	/** Room kept between the card and the edges of the window, as when it is placed. */
+	const MARGIN = 16;
+	/** The size of the grown card at most, until it is given another by hand. */
 	const SIZE = { width: 960, height: 700, share: 0.8 };
 
 	// Read right away: the card must know its final place when it starts unfolding.
@@ -68,6 +77,12 @@
 	let card: HTMLElement;
 	let body: HTMLElement;
 	let growing: Animation[] = [];
+	/** Moved by hand: it then stays where it was put, and a line ties it to its point. */
+	let moved = $state(false);
+	/** Whether the card grew to the right of its point, and keeps to that side while it is grown. */
+	let right = $state(true);
+	/** The size of the grown card, chosen as it grows, then by hand. */
+	let size = $state({ width: 0, height: 0 });
 
 	const detail = $derived(serviceDetail(service.name));
 	const active = $derived(isActive(service));
@@ -101,31 +116,113 @@
 	$effect(() => {
 		const size = { width: WIDTH, height };
 		const screen = { width: innerWidth, height: innerHeight };
-		if (height > 0 && isShifted(anchor, offset, size, screen)) place(height);
+		if (!moved && height > 0 && isShifted(anchor, offset, size, screen)) place(height);
 	});
 
 	$effect(() => {
 		if (!expanded) height = measured;
 	});
 
+	/** The point of the service on screen, next to its badge. */
+	const point = $derived({
+		x: anchor.side === 'right' ? anchor.x - BADGE_GAP : anchor.x + anchor.width + BADGE_GAP,
+		y: anchor.y + anchor.height / 2
+	});
+
 	/**
-	 * The card grown: down from its top, so that the header stays where it was, and sideways away
-	 * from the point of the service, so that the point stays in sight. Smaller where the window
-	 * leaves less room.
+	 * The card grown: down from its top, so that the header stays where it was, and on the side
+	 * away from the point of the service, so that the point stays in sight. Kept on screen.
 	 */
-	const grown = $derived.by(() => {
-		const point =
-			anchor.side === 'right' ? anchor.x - BADGE_GAP : anchor.x + anchor.width + BADGE_GAP;
-		const right = rect.x + WIDTH / 2 >= point;
-		const room = {
-			width: right ? innerWidth - MARGIN - rect.x : rect.x + WIDTH - MARGIN,
-			height: innerHeight - MARGIN - rect.y
-		};
-		const width = Math.max(WIDTH, Math.min(SIZE.width, room.width));
-		const tall = Math.max(height, Math.min(SIZE.height, SIZE.share * innerHeight, room.height));
-		return { x: right ? rect.x : rect.x + WIDTH - width, y: rect.y, width, height: tall };
+	const grown = $derived({
+		x: clamp(
+			right ? rect.x : rect.x + WIDTH - size.width,
+			MARGIN,
+			innerWidth - size.width - MARGIN
+		),
+		y: clamp(rect.y, MARGIN, innerHeight - size.height - MARGIN),
+		...size
 	});
 	const box = $derived(expanded ? grown : { x: rect.x, y: rect.y, width: WIDTH, height });
+
+	/** From the point to the nearest side of a card moved away from it, a little off the star. */
+	const tether = $derived.by(() => {
+		if (!moved) return null;
+		const x = clamp(point.x, box.x, box.x + box.width);
+		const y = clamp(point.y, box.y, box.y + box.height);
+		const length = Math.hypot(x - point.x, y - point.y);
+		if (length <= TETHER_GAP) return null;
+		const t = TETHER_GAP / length;
+		return { x1: point.x + (x - point.x) * t, y1: point.y + (y - point.y) * t, x2: x, y2: y };
+	});
+
+	/** The room the window leaves the grown card at `from`, on its side. */
+	function room(from: { x: number; y: number; width: number }) {
+		return {
+			width: right ? innerWidth - MARGIN - from.x : from.x + from.width - MARGIN,
+			height: innerHeight - MARGIN - from.y
+		};
+	}
+
+	/** The size the card grows to: the one last given by hand, else as large as allowed. */
+	function growth() {
+		right = rect.x + WIDTH / 2 >= point.x;
+		const wanted = kept ?? {
+			width: SIZE.width,
+			height: Math.min(SIZE.height, SIZE.share * innerHeight)
+		};
+		const space = room({ x: rect.x, y: rect.y, width: WIDTH });
+		size = {
+			width: clamp(wanted.width, WIDTH, space.width),
+			height: clamp(wanted.height, height, space.height)
+		};
+	}
+
+	/** Calls `move` with how far the pointer went, until it is released. */
+	function follow(event: PointerEvent, move: (dx: number, dy: number) => void) {
+		if (event.button !== 0) return;
+		event.preventDefault();
+		const target = event.currentTarget as HTMLElement;
+		target.setPointerCapture(event.pointerId);
+		const start = { x: event.clientX, y: event.clientY };
+		const onmove = (e: PointerEvent) => move(e.clientX - start.x, e.clientY - start.y);
+		const onup = () => {
+			target.removeEventListener('pointermove', onmove);
+			target.removeEventListener('pointerup', onup);
+			target.removeEventListener('pointercancel', onup);
+		};
+		target.addEventListener('pointermove', onmove);
+		target.addEventListener('pointerup', onup);
+		target.addEventListener('pointercancel', onup);
+	}
+
+	/** Moves the card by its header, kept on screen. It still follows its point around the map. */
+	function drag(event: PointerEvent) {
+		if ((event.target as Element).closest('button')) return;
+		const start = { ...box };
+		follow(event, (dx, dy) => {
+			const x = clamp(start.x + dx, MARGIN, innerWidth - start.width - MARGIN);
+			const y = clamp(start.y + dy, MARGIN, innerHeight - start.height - MARGIN);
+			// Back from the grown card to the card it grew from, which the offset is for.
+			const from = expanded && !right ? x + start.width - WIDTH : x;
+			offset = { dx: from - anchor.x, dy: y - anchor.y };
+			moved = true;
+		});
+	}
+
+	/** Resizes the grown card by its free sides: the one away from the point, and the bottom. */
+	function resize(event: PointerEvent, sides: { across: boolean; down: boolean }) {
+		const start = { ...box };
+		follow(event, (dx, dy) => {
+			const space = room(start);
+			size = {
+				width: sides.across
+					? clamp(start.width + (right ? dx : -dx), WIDTH, space.width)
+					: size.width,
+				height: sides.down ? clamp(start.height + dy, height, space.height) : size.height
+			};
+			kept = { ...size };
+		});
+	}
 
 	$effect(() => {
 		oncover(height === 0 ? null : box);
@@ -138,6 +235,7 @@
 	 */
 	function grow(to: boolean) {
 		const from = card.getBoundingClientRect();
+		if (to) growth();
 		expanded = to;
 		flushSync();
 		const end = card.getBoundingClientRect();
@@ -212,6 +310,12 @@
 
 <svelte:window bind:innerWidth bind:innerHeight onkeydown={(e) => e.key === 'Escape' && escape()} />
 
+{#if tether}
+	<svg class="tether" transition:fade={{ duration: 150 }} aria-hidden="true">
+		<line x1={tether.x1} y1={tether.y1} x2={tether.x2} y2={tether.y2} />
+	</svg>
+{/if}
+
 <article
 	class="card"
 	class:expanded
@@ -227,7 +331,9 @@
 		style:width={expanded ? null : `${WIDTH - 2 * BORDER}px`}
 		bind:offsetHeight={measured}
 	>
-		<header>
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<!-- Moving the card is for the pointer only, as is moving the map it sits on. -->
+		<header onpointerdown={drag}>
 			<span class="dot" class:off={!active} style:--star={ROLE_COLOR[techRole(service.tech)]}
 			></span>
 			{#if icon}<TechIcon {icon} size={15} />{/if}
@@ -337,6 +443,23 @@
 			{/if}
 		</div>
 	</div>
+
+	{#if expanded}
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div
+			class="edge across"
+			class:left={!right}
+			onpointerdown={(e) => resize(e, { across: true, down: false })}
+		></div>
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div class="edge down" onpointerdown={(e) => resize(e, { across: false, down: true })}></div>
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div
+			class="edge corner"
+			class:left={!right}
+			onpointerdown={(e) => resize(e, { across: true, down: true })}
+		></div>
+	{/if}
 </article>
 
 <style>
@@ -363,6 +486,67 @@
 		align-items: baseline;
 		gap: 8px;
 		padding: 14px 16px 0;
+		cursor: grab;
+		user-select: none;
+	}
+
+	header:active {
+		cursor: grabbing;
+	}
+
+	/* Under the card, over the map. */
+	.tether {
+		position: fixed;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		pointer-events: none;
+	}
+
+	/* Dashed, so that it does not pass for a link between services. */
+	.tether line {
+		stroke: rgb(125 211 252 / 0.4);
+		stroke-width: 1;
+		stroke-dasharray: 3 4;
+	}
+
+	/* Grips along the free sides of the grown card, inside its border. */
+	.edge {
+		position: absolute;
+	}
+
+	.across {
+		top: 0;
+		right: 0;
+		bottom: 0;
+		width: 6px;
+		cursor: ew-resize;
+	}
+
+	.down {
+		left: 0;
+		right: 0;
+		bottom: 0;
+		height: 6px;
+		cursor: ns-resize;
+	}
+
+	.corner {
+		right: 0;
+		bottom: 0;
+		width: 14px;
+		height: 14px;
+		cursor: nwse-resize;
+	}
+
+	.across.left,
+	.corner.left {
+		right: auto;
+		left: 0;
+	}
+
+	.corner.left {
+		cursor: nesw-resize;
 	}
 
 	/* Text lines up on its baseline, which would lift the rest: it centers itself instead. */
