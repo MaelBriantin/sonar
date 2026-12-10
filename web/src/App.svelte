@@ -18,6 +18,8 @@
 	let pointed = $state<string | null>(null);
 	/** Where the open card is on screen. */
 	let cover = $state<Rect | null>(null);
+	/** Where the card was when its details opened: they grow out of it and fold back into it. */
+	let origin = $state<{ card: Rect | null; badge: BadgeBox | null }>({ card: null, badge: null });
 	/** The service whose details are open, over the whole map. */
 	let details = $state<string | null>(null);
 	const shown = $derived(selected === null ? [] : [selected]);
@@ -55,7 +57,10 @@
 				obstacles={() => sonar?.obstacles() ?? { links: [], points: [] }}
 				onselect={select}
 				onpoint={(point) => (pointed = point)}
-				ondetails={() => (details = name)}
+				ondetails={() => {
+					origin = { card: cover, badge: anchor };
+					details = name;
+				}}
 				onclose={() => select(null)}
 				oncover={(rect) => (cover = rect)}
 				hidden={details !== null}
@@ -64,7 +69,16 @@
 	{/each}
 	{@const opened = stack.services.find((s) => s.name === details)}
 	{#if opened}
-		<ServiceDetails service={opened} onclose={() => (details = null)} />
+		<ServiceDetails
+			service={opened}
+			from={origin.card}
+			badge={origin.badge}
+			onclose={() => (details = null)}
+			ondismiss={() => {
+				details = null;
+				select(null);
+			}}
+		/>
 	{/if}
 {:catch error}
 	<p class="status error">{error.message}</p>

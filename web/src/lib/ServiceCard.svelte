@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Plus from '@lucide/svelte/icons/plus';
 	import { flushSync, untrack } from 'svelte';
 	import { cubicOut } from 'svelte/easing';
 	import { serviceDetail } from './api';
@@ -163,7 +164,9 @@
 			></span>
 			{#if icon}<TechIcon {icon} size={15} />{/if}
 			<h2>{service.name}</h2>
-			<button class="details" onclick={ondetails}>details</button>
+			<button class="more" onclick={ondetails} aria-label="See more" title="See more">
+				<Plus size={16} />
+			</button>
 			<button class="close" onclick={onclose} aria-label="Close">×</button>
 		</header>
 
@@ -299,16 +302,13 @@
 		overflow-wrap: anywhere;
 	}
 
-	.details {
-		padding: 1px 8px;
-		border: 1px solid var(--line);
-		border-radius: 999px;
-		font-size: 12px;
-		color: var(--accent);
+	.more {
+		display: flex;
+		color: var(--muted);
 	}
 
-	.details:hover {
-		border-color: var(--accent);
+	.more:hover {
+		color: var(--accent);
 	}
 
 	.close {

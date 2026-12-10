@@ -4,11 +4,15 @@
 	import Copy from '@lucide/svelte/icons/copy';
 	import Eye from '@lucide/svelte/icons/eye';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
-	import { onMount } from 'svelte';
+	import Minus from '@lucide/svelte/icons/minus';
+	import { flushSync, onMount } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { serviceDetail } from './api';
 	import { entryId, fileKind, isOverridden } from './origins';
+	import { BADGE_GAP } from './sonar/layout';
+	import type { Rect } from './sonar/placement';
+	import type { BadgeBox } from './sonar/scene';
 	import { isActive } from './stack';
 	import { ROLE_COLOR, techIcon, techRole } from './tech';
 	import TechIcon from './TechIcon.svelte';
@@ -17,13 +21,34 @@
 	import type { Service } from './types/Service';
 	import type { Variable } from './types/Variable';
 
-	let { service, onclose }: { service: Service; onclose: () => void } = $props();
+	let {
+		service,
+		from,
+		badge,
+		onclose,
+		ondismiss
+	}: {
+		service: Service;
+		/** Where the card of the service is: the details grow out of it and fold back into it. */
+		from: Rect | null;
+		/** The badge of the service, under the card: the details grow away from its point. */
+		badge: BadgeBox | null;
+		/** The details folded back into the card. */
+		onclose: () => void;
+		/** The card closed too, once the details folded back into it. */
+		ondismiss: () => void;
+	} = $props();
 
 	type Tab = 'overridden' | 'environment' | 'configuration';
 
 	const MASK = '••••••••';
 	/** How long the copy button says it copied. */
 	const COPIED_MS = 1200;
+	const MORPH_MS = 220;
+	/** Room kept between the details and the edges of the window. */
+	const MARGIN = 24;
+	/** The size of the details at most, as in the middle of the window. */
+	const SIZE = { width: 960, height: 700, share: 0.8 };
 
 	let dialog: HTMLDialogElement;
 	/** Picked by the user; until then, the first tab with something in it. */
@@ -39,7 +64,87 @@
 	const detail = $derived(serviceDetail(service.name));
 	const icon = $derived(techIcon(service.tech));
 
-	onMount(() => dialog.showModal());
+	let closing = $state(false);
+	/** Where the details sit when they grow out of the card, rather than in the middle. */
+	let place = $state<Rect | null>(null);
+
+	onMount(() => {
+		dialog.showModal();
+		place = anchor();
+		// The growing measures the details where they now are.
+		flushSync();
+		morph('normal');
+	});
+
+	/**
+	 * Puts the details where the card is: down from its top, so that the header stays where it was,
+	 * and sideways away from the point of the service, so that the point stays in sight. Narrower or
+	 * shorter where the window leaves less room.
+	 */
+	function anchor(): Rect | null {
+		if (!from || !badge) return null;
+		const point = badge.side === 'right' ? badge.x - BADGE_GAP : badge.x + badge.width + BADGE_GAP;
+		const right = from.x + from.width / 2 >= point;
+		const room = {
+			width: right ? innerWidth - MARGIN - from.x : from.x + from.width - MARGIN,
+			height: innerHeight - MARGIN - from.y
+		};
+		const width = Math.max(from.width, Math.min(SIZE.width, room.width));
+		const height = Math.max(
+			from.height,
+			Math.min(SIZE.height, SIZE.share * innerHeight, room.height)
+		);
+		return {
+			x: right ? from.x : from.x + from.width - width,
+			y: from.y,
+			width,
+			height
+		};
+	}
+
+	/**
+	 * Grows the details out of the card, or folds them back into it: the dialog keeps its size and
+	 * shows only the part where the card is, the way the card unfolds from its badge. The content
+	 * fades in once there is room for it.
+	 */
+	function morph(direction: PlaybackDirection): Animation | null {
+		if (!from) return null;
+		const box = dialog.getBoundingClientRect();
+		// The card may stick out of the dialog: the growing starts from the part they share.
+		const inset = [
+			from.y - box.top,
+			box.right - (from.x + from.width),
+			box.bottom - (from.y + from.height),
+			from.x - box.left
+		].map((side) => `${Math.max(0, side)}px`);
+		const options: KeyframeAnimationOptions = {
+			duration: MORPH_MS,
+			easing: 'cubic-bezier(0.33, 1, 0.68, 1)',
+			direction,
+			fill: 'both'
+		};
+		for (const child of dialog.children) {
+			child.animate([{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], options);
+		}
+		return dialog.animate(
+			[{ clipPath: `inset(${inset.join(' ')} round 10px)` }, { clipPath: 'inset(0 round 10px)' }],
+			options
+		);
+	}
+
+	/** Folds the details back into the card, then closes the card as well. */
+	async function dismiss() {
+		await close();
+		ondismiss();
+	}
+
+	/** Folds the details back into the card, and only then closes them. */
+	async function close() {
+		if (closing) return;
+		closing = true;
+		await morph('reverse')?.finished;
+		dialog.close();
+	}
 
 	function hidden(entry: Entry): boolean {
 		return entry.secret && !revealed.has(entryId(entry));
@@ -126,7 +231,7 @@
 
 	/** Clicks on the backdrop land on the dialog itself, its content covering the rest. */
 	function clickOutside(event: MouseEvent) {
-		if (event.target === dialog) dialog.close();
+		if (event.target === dialog) close();
 	}
 </script>
 
@@ -229,7 +334,21 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <!-- The keyboard closes it through Escape, which the dialog handles itself. -->
-<dialog bind:this={dialog} {onclose} onclick={clickOutside} aria-label="{service.name} details">
+<dialog
+	bind:this={dialog}
+	class:anchored={place !== null}
+	style:left={place && `${place.x}px`}
+	style:top={place && `${place.y}px`}
+	style:width={place && `${place.width}px`}
+	style:height={place && `${place.height}px`}
+	{onclose}
+	oncancel={(event) => {
+		event.preventDefault();
+		close();
+	}}
+	onclick={clickOutside}
+	aria-label="{service.name} details"
+>
 	<div class="panel">
 		<header>
 			<span
@@ -248,7 +367,11 @@
 			<span class="muted image">
 				{#if service.image}image {service.image}{:else if service.build}build {service.build}{/if}
 			</span>
-			<button class="close" onclick={() => dialog.close()} aria-label="Close">×</button>
+			<!-- In the place of "see more" on the card: going from one to the other is one click. -->
+			<button class="less" onclick={close} aria-label="See less" title="See less">
+				<Minus size={16} />
+			</button>
+			<button class="close" onclick={dismiss} aria-label="Close">×</button>
 		</header>
 
 		{#await detail}
@@ -368,12 +491,13 @@
 		width: min(960px, calc(100vw - 64px));
 		/* One size whatever the service or the tab: the content scrolls inside. */
 		height: min(700px, 80vh);
+		/* The card, seen in more detail: it looks the same. */
 		padding: 0;
-		border: 1px solid var(--line);
-		border-radius: 12px;
-		background: rgb(8 12 22 / 0.6);
-		backdrop-filter: blur(12px);
-		box-shadow: 0 24px 80px rgb(0 0 0 / 0.6);
+		border: 1px solid rgb(125 211 252 / 0.3);
+		border-radius: 10px;
+		background: rgb(8 12 22 / 0.82);
+		backdrop-filter: blur(8px);
+		box-shadow: 0 12px 40px rgb(0 0 0 / 0.55);
 		color: inherit;
 		font-size: 13px;
 	}
@@ -383,9 +507,14 @@
 	}
 
 	/* Light, so that the map shows through the dialog. */
+	/* Where the card is, instead of in the middle of the window. */
+	dialog.anchored {
+		inset: auto;
+		margin: 0;
+	}
+	/* The map stays as it is behind the details. */
 	dialog::backdrop {
-		background: rgb(5 7 13 / 0.3);
-		backdrop-filter: blur(2px);
+		background: none;
 	}
 
 	@keyframes open {
@@ -443,6 +572,14 @@
 		white-space: nowrap;
 	}
 
+	.less {
+		display: flex;
+		align-self: center;
+		color: var(--muted);
+	}
+	.less:hover {
+		color: var(--accent);
+	}
 	.close {
 		font-size: 20px;
 		line-height: 1;
