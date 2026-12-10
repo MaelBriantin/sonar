@@ -10,7 +10,7 @@ import {
 	type FederatedPointerEvent
 } from 'pixi.js';
 import type { Obstacles } from './placement';
-import { techIcon } from '../tech';
+import { ROLE_COLOR, techIcon, techRole } from '../tech';
 import type { Service } from '../types/Service';
 import type { Stack } from '../types/Stack';
 import {
@@ -55,15 +55,22 @@ const LINK_FADE_MS = 400;
 /** Points drift this far along their ring and back, on screen, each at its own pace. */
 const FLOAT_PX = 3;
 const FLOAT_MS = { min: 7000, spread: 5000 };
-/** A wave runs through the rings from the center out, this often. */
-const RING_WAVE_MS = 6000;
-/** The ping a service sends out when pinned. */
-const PING_MS = 900;
-const PING_REACH = 50;
+/** The flare a star gives off when its service is pinned. */
+const FLARE_MS = 700;
+const FLARE_REACH = 26;
+/** Stars twinkle, each at its own pace between these periods. */
+const TWINKLE_MS = { min: 1800, spread: 1800 };
+const TWINKLE_DEPTH = 0.25;
+/**
+ * A star grows with how many services depend on it, so that the ones much relied on stand out.
+ * Past `max` dependents it grows no more.
+ */
+const STAR_GROWTH = { perDependent: 0.25, max: 9 };
 /** How long a lit link takes to draw itself; the links one step further start after it. */
 const TRACE_MS = 250;
-/** Each step down the path is this much fainter than the one before. */
-const TRACE_FADE = 0.6;
+/** Each link down the path is this much fainter than the one before, down to a floor. */
+const TRACE_FADE = 0.85;
+const TRACE_FLOOR = 0.4;
 /** How long a point the path reaches glows. */
 const ARRIVAL_MS = 350;
 const MIN_ZOOM = 0.5;
@@ -87,6 +94,9 @@ interface Point {
 	delay: number;
 	/** Whether there is room for its badge at this zoom. */
 	placed: boolean;
+	halo: Sprite;
+	/** How bright its halo is, before twinkling. */
+	brightness: number;
 }
 
 /** The badge of a service, on screen. */
@@ -107,7 +117,6 @@ export interface SceneOptions {
 
 export class SonarScene {
 	private readonly world = new Container();
-	private readonly grid = new Graphics();
 	private readonly rings = new Graphics();
 	private readonly edges = new Graphics();
 	private readonly selection = new Graphics();
@@ -124,7 +133,7 @@ export class SonarScene {
 	private openedAt = 0;
 	private readonly pointer = new Graphics();
 	private selected: string | null = null;
-	private ping: { name: string; at: number } | null = null;
+	private flare: { name: string; at: number } | null = null;
 	private trace: { focus: Node; at: number; links: Trace[] } | null = null;
 	/** The time of the frame being drawn. */
 	private now = 0;
@@ -145,14 +154,7 @@ export class SonarScene {
 		private readonly app: Application,
 		private readonly options: SceneOptions
 	) {
-		this.world.addChild(
-			this.rings,
-			this.grid,
-			this.edges,
-			this.selection,
-			this.pointer,
-			this.pointLayer
-		);
+		this.world.addChild(this.rings, this.edges, this.selection, this.pointer, this.pointLayer);
 		app.stage.addChild(this.world);
 		app.renderer.on('resize', () => this.fit());
 		app.ticker.add(() => this.draw());
@@ -191,12 +193,11 @@ export class SonarScene {
 		this.points = this.layout.nodes.map((node) => this.createPoint(node));
 		this.placedFor = '';
 		this.openedAt = performance.now();
-		this.drawGrid();
 		this.fit();
 	}
 
 	select(name: string | null) {
-		if (name && name !== this.selected) this.ping = { name, at: performance.now() };
+		if (name && name !== this.selected) this.flare = { name, at: performance.now() };
 		this.selected = name;
 	}
 
@@ -243,15 +244,20 @@ export class SonarScene {
 
 	private createPoint(node: Node): Point {
 		const name = node.service.name;
-		const color = node.active ? ACTIVE : INACTIVE;
+		const color = node.active ? ROLE_COLOR[techRole(node.service.tech)] : INACTIVE;
 		const { side } = node;
 		const { width, height } = node.badge;
 		const view = new Container();
 
+		const dependents = (this.layout?.links ?? []).filter(({ target }) => target === node).length;
+		const star = 1 + STAR_GROWTH.perDependent * Math.sqrt(Math.min(dependents, STAR_GROWTH.max));
 		const halo = new Sprite({ texture: this.glow, anchor: 0.5, tint: color });
-		halo.width = halo.height = node.active ? 44 : 28;
-		halo.alpha = node.active ? 0.55 : 0.3;
-		const core = new Graphics().circle(0, 0, node.active ? 3.5 : 2.5).fill({ color, alpha: 1 });
+		halo.width = halo.height = (node.active ? 44 : 28) * star;
+		const brightness = node.active ? 0.55 : 0.3;
+		halo.alpha = brightness;
+		const core = new Graphics()
+			.circle(0, 0, (node.active ? 3.5 : 2.5) * star)
+			.fill({ color, alpha: 1 });
 
 		const label = new Text({
 			text: name,
@@ -287,7 +293,9 @@ export class SonarScene {
 			size: { width, height },
 			side,
 			delay: (Math.hypot(node.x ?? 0, node.y ?? 0) / this.outerRadius()) * OPENING_SPREAD_MS,
-			placed: true
+			placed: true,
+			halo,
+			brightness
 		};
 
 		view.addChild(halo, core, badge);
@@ -414,6 +422,14 @@ export class SonarScene {
 		return traces;
 	}
 
+	/** How bright a star is at this moment, against its usual brightness. */
+	private twinkle(node: Node): number {
+		const seed = hash(`${node.service.name}*`);
+		const period = TWINKLE_MS.min + (seed % 1000) * (TWINKLE_MS.spread / 1000);
+		const phase = ((seed >> 10) % 1000) / 1000;
+		return 1 - (TWINKLE_DEPTH * (1 + Math.sin(2 * Math.PI * (this.now / period + phase)))) / 2;
+	}
+
 	private line(source: Node, target: Node) {
 		const from = this.at(source);
 		const to = this.at(target);
@@ -421,26 +437,13 @@ export class SonarScene {
 	}
 
 	/** The rings, which a slow wave lights up from the center out. */
+	/** The rings, faint orbits that tell how deep in the dependencies a service is. */
 	private drawRings() {
 		this.rings.clear();
-		const radii = this.layout?.radii ?? [];
-		const wave = this.now / RING_WAVE_MS;
-		radii.forEach((radius, i) => {
-			const lit = ((Math.sin(2 * Math.PI * (wave - i / radii.length)) + 1) / 2) ** 3;
-			this.rings.circle(0, 0, radius).stroke({ width: 1, color: GRID, alpha: 0.1 + 0.1 * lit });
-		});
-	}
-
-	private drawGrid() {
-		this.grid.clear();
-		const outer = this.outerRadius();
-		for (let i = 0; i < 12; i++) {
-			const angle = (i / 12) * 2 * Math.PI;
-			this.grid
-				.moveTo(0, 0)
-				.lineTo(Math.cos(angle) * outer, Math.sin(angle) * outer)
-				.stroke({ width: 1, color: GRID, alpha: 0.05 });
+		for (const radius of this.layout?.radii ?? []) {
+			this.rings.circle(0, 0, radius);
 		}
+		this.rings.stroke({ width: 1 / this.world.scale.x, color: GRID, alpha: 0.08 });
 	}
 
 	private outerRadius(): number {
@@ -505,7 +508,7 @@ export class SonarScene {
 			const start = (this.trace?.at ?? 0) + (level - 1) * TRACE_MS;
 			const progress = Math.min(1, (this.now - start) / TRACE_MS);
 			if (progress <= 0) continue;
-			const alpha = 0.7 * TRACE_FADE ** (level - 1);
+			const alpha = Math.max(TRACE_FLOOR, 0.7 * TRACE_FADE ** (level - 1));
 			const a = this.at(from);
 			const b = this.at(to);
 			const eased = 1 - (1 - progress) ** 3;
@@ -530,18 +533,13 @@ export class SonarScene {
 		// Points and badges keep their size on screen: zooming spreads them instead of growing them.
 		const unzoom = 1 / this.world.scale.x;
 		this.placeBadges();
-		for (const { node, view, badge, delay, placed } of this.points) {
+		for (const { node, view, badge, delay, placed, halo, brightness } of this.points) {
+			if (node.active) halo.alpha = brightness * this.twinkle(node);
 			const { x, y } = this.at(node);
 			view.position.set(x, y);
 			view.scale.set(unzoom);
-			// Lit as the path reaches it, fainter the further down it is.
-			const level = reached.get(node);
-			const lit =
-				!focus || node === focus || node === pointed
-					? 1
-					: level === undefined
-						? DIMMED
-						: Math.max(DIMMED * 3, TRACE_FADE ** (level - 1));
+			// Lit in full as the path reaches it: only links fade, so active and inactive stay apart.
+			const lit = !focus || node === focus || node === pointed || reached.has(node) ? 1 : DIMMED;
 			const shown = Math.min(1, Math.max(0, (opened - delay) / POINT_FADE_MS));
 			view.alpha = lit * shown;
 			// The card of the tracked service unfolds from its badge and takes its place.
@@ -562,14 +560,20 @@ export class SonarScene {
 				.circle(x, y, (6 + 10 * glow) * unzoom)
 				.stroke({ width: 1.5 * unzoom, color: ACTIVE, alpha: alpha * (1 - glow) });
 		}
-		const pinged = find(this.ping?.name ?? null);
-		const ping = this.ping && (this.now - this.ping.at) / PING_MS;
-		if (pinged && ping !== null && ping < 1) {
-			const { x, y } = this.at(pinged);
-			const reach = 1 - (1 - ping) ** 3;
+		const flared = find(this.flare?.name ?? null);
+		const flare = this.flare && (this.now - this.flare.at) / FLARE_MS;
+		if (flared && flare !== null && flare < 1) {
+			const { x, y } = this.at(flared);
+			const reach = 1 - (1 - flare) ** 3;
+			const spike = (8 + FLARE_REACH * reach) * unzoom;
 			this.selection
-				.circle(x, y, (11 + PING_REACH * reach) * unzoom)
-				.stroke({ width: 1.5 * unzoom, color: ACTIVE, alpha: 0.7 * (1 - ping) });
+				.circle(x, y, (4 + (FLARE_REACH / 2) * reach) * unzoom)
+				.fill({ color: ACTIVE, alpha: 0.25 * (1 - flare) })
+				.moveTo(x - spike, y)
+				.lineTo(x + spike, y)
+				.moveTo(x, y - spike)
+				.lineTo(x, y + spike)
+				.stroke({ width: unzoom, color: ACTIVE, alpha: 0.8 * (1 - flare) });
 		}
 		this.pointer.clear();
 		if (pointed) {

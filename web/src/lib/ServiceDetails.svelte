@@ -10,7 +10,7 @@
 	import { serviceDetail } from './api';
 	import { entryId, fileKind, isOverridden } from './origins';
 	import { isActive } from './stack';
-	import { techIcon } from './tech';
+	import { ROLE_COLOR, techIcon, techRole } from './tech';
 	import TechIcon from './TechIcon.svelte';
 	import type { Entry } from './types/Entry';
 	import type { Origin } from './types/Origin';
@@ -232,7 +232,11 @@
 <dialog bind:this={dialog} {onclose} onclick={clickOutside} aria-label="{service.name} details">
 	<div class="panel">
 		<header>
-			<span class="dot" class:off={!isActive(service)}></span>
+			<span
+				class="dot"
+				class:off={!isActive(service)}
+				style:--star={ROLE_COLOR[techRole(service.tech)]}
+			></span>
 			{#if icon}<TechIcon {icon} size={17} />{/if}
 			<h2>{service.name}</h2>
 			<!-- An enabled service says so by the color of its dot alone. -->
@@ -417,8 +421,8 @@
 		width: 7px;
 		height: 7px;
 		border-radius: 50%;
-		background: var(--accent);
-		box-shadow: 0 0 8px var(--accent);
+		background: var(--star);
+		box-shadow: 0 0 8px var(--star);
 	}
 
 	.dot.off {
@@ -566,6 +570,9 @@
 		align-items: flex-start;
 		padding-top: 2px;
 		color: var(--muted);
+	}
+	/* The icon turns, not the button: that one is as tall as its row, and would swing away. */
+	.fold :global(svg) {
 		transition: transform 120ms;
 	}
 	.fold:hover,
@@ -575,7 +582,7 @@
 	.foldable {
 		cursor: pointer;
 	}
-	.fold.open {
+	.fold.open :global(svg) {
 		transform: rotate(90deg);
 	}
 	.actions button {

@@ -102,3 +102,49 @@ const ICONS = new Map<string, SimpleIcon>(
 export function techIcon(slug: string | null): SimpleIcon | undefined {
 	return slug === null ? undefined : ICONS.get(slug);
 }
+
+/** What a service is there for, from what it runs: it gives its star a color on the map. */
+export type Role = 'data' | 'tool' | 'app';
+
+/** Slugs of what stores, queues or searches data. */
+const DATA = new Set([
+	'apachekafka',
+	'clickhouse',
+	'elasticsearch',
+	'influxdb',
+	'mariadb',
+	'meilisearch',
+	'minio',
+	'mongodb',
+	'mysql',
+	'neo4j',
+	'opensearch',
+	'postgresql',
+	'rabbitmq',
+	'redis',
+	'temporal'
+]);
+/** Slugs of what people look into the stack with. */
+const TOOLS = new Set([
+	'adminer',
+	'grafana',
+	'kibana',
+	'metabase',
+	'phpmyadmin',
+	'prometheus',
+	'sentry',
+	'swagger'
+]);
+
+/** The hue of an active service of each role, on the map and in its card alike. */
+export const ROLE_COLOR: Record<Role, string> = {
+	app: '#7dd3fc',
+	data: '#fdba74',
+	tool: '#c4b5fd'
+};
+
+export function techRole(slug: string | null): Role {
+	if (slug !== null && DATA.has(slug)) return 'data';
+	if (slug !== null && TOOLS.has(slug)) return 'tool';
+	return 'app';
+}

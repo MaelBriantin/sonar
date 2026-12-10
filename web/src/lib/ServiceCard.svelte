@@ -3,7 +3,7 @@
 	import { cubicOut } from 'svelte/easing';
 	import { serviceDetail } from './api';
 	import { isOverridden } from './origins';
-	import { techIcon } from './tech';
+	import { ROLE_COLOR, techIcon, techRole } from './tech';
 	import TechIcon from './TechIcon.svelte';
 	import {
 		cardRect,
@@ -146,7 +146,8 @@
 >
 	<div class="content" style:width="{WIDTH}px" bind:offsetHeight={height}>
 		<header>
-			<span class="dot" class:off={!active}></span>
+			<span class="dot" class:off={!active} style:--star={ROLE_COLOR[techRole(service.tech)]}
+			></span>
 			{#if icon}<TechIcon {icon} size={15} />{/if}
 			<h2>{service.name}</h2>
 			<button class="details" onclick={ondetails}>details</button>
@@ -262,8 +263,8 @@
 		width: 7px;
 		height: 7px;
 		border-radius: 50%;
-		background: var(--accent);
-		box-shadow: 0 0 8px var(--accent);
+		background: var(--star);
+		box-shadow: 0 0 8px var(--star);
 	}
 
 	.dot.off {
