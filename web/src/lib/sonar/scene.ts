@@ -55,6 +55,8 @@ const LINK_FADE_MS = 400;
 /** Points drift this far along their ring and back, on screen, each at its own pace. */
 const FLOAT_PX = 3;
 const FLOAT_MS = { min: 7000, spread: 5000 };
+/** How long the view takes to bring a pinned star to its center. */
+const CENTER_MS = 600;
 /** The flare a star gives off when its service is pinned. */
 const FLARE_MS = 700;
 const FLARE_REACH = 26;
@@ -134,6 +136,8 @@ export class SonarScene {
 	private readonly pointer = new Graphics();
 	private selected: string | null = null;
 	private flare: { name: string; at: number } | null = null;
+	/** The view gliding to center a pinned star, from where it was. */
+	private glide: { name: string; from: { x: number; y: number }; at: number } | null = null;
 	private trace: { focus: Node; at: number; links: Trace[] } | null = null;
 	/** The time of the frame being drawn. */
 	private now = 0;
@@ -197,7 +201,11 @@ export class SonarScene {
 	}
 
 	select(name: string | null) {
-		if (name && name !== this.selected) this.flare = { name, at: performance.now() };
+		if (name && name !== this.selected) {
+			const at = performance.now();
+			this.flare = { name, at };
+			this.glide = { name, from: { x: this.world.x, y: this.world.y }, at };
+		}
 		this.selected = name;
 	}
 
@@ -352,6 +360,7 @@ export class SonarScene {
 		const dy = event.global.y - this.drag.y;
 		if (!this.drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
 		this.drag.moved = true;
+		this.glide = null;
 		this.world.position.set(this.drag.worldX + dx, this.drag.worldY + dy);
 	}
 
@@ -372,6 +381,7 @@ export class SonarScene {
 		event.preventDefault();
 		const bounds = this.app.canvas.getBoundingClientRect();
 		const pointer = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+		this.glide = null;
 		const anchor = this.world.toLocal(pointer);
 		const scale = Math.min(
 			this.fitScale * MAX_ZOOM,
@@ -420,6 +430,22 @@ export class SonarScene {
 			}
 		}
 		return traces;
+	}
+
+	/** Moves the view on towards having `node` in its center, while a glide lasts. */
+	private glideTo(node: Node | undefined) {
+		if (!this.glide || !node) return;
+		const progress = Math.min(1, (this.now - this.glide.at) / CENTER_MS);
+		const eased = 1 - (1 - progress) ** 3;
+		const { x, y } = this.at(node);
+		const { width, height } = this.app.screen;
+		const scale = this.world.scale.x;
+		const { from } = this.glide;
+		this.world.position.set(
+			from.x + (width / 2 - x * scale - from.x) * eased,
+			from.y + (height / 2 - y * scale - from.y) * eased
+		);
+		if (progress === 1) this.glide = null;
 	}
 
 	/** How bright a star is at this moment, against its usual brightness. */
@@ -475,6 +501,8 @@ export class SonarScene {
 		// A hidden tab draws no frames: drifting on from there beats jumping ahead.
 		const elapsed = Math.min(now - (this.now || now), 100);
 		this.now = now;
+		// A pinned service holds the focus: hovering another one lights up its badge, not its links.
+		const hovered = this.selected === null ? this.hovered : null;
 		for (const { node } of this.points) {
 			const name = node.service.name;
 			if (name === this.hovered || this.tracked.includes(name)) continue;
@@ -488,8 +516,9 @@ export class SonarScene {
 		);
 		const find = (name: string | null) =>
 			this.points.find(({ node }) => node.service.name === name)?.node;
-		const focus = find(this.hovered ?? this.selected);
+		const focus = find(this.selected ?? hovered);
 		const pointed = find(this.pointed);
+		this.glideTo(find(this.glide?.name ?? null));
 		if (focus !== this.trace?.focus) {
 			this.trace = focus ? { focus, at: this.now, links: this.traceFrom(focus) } : null;
 		}
@@ -539,7 +568,14 @@ export class SonarScene {
 			view.position.set(x, y);
 			view.scale.set(unzoom);
 			// Lit in full as the path reaches it: only links fade, so active and inactive stay apart.
-			const lit = !focus || node === focus || node === pointed || reached.has(node) ? 1 : DIMMED;
+			const lit =
+				!focus ||
+				node === focus ||
+				node === pointed ||
+				reached.has(node) ||
+				node.service.name === this.hovered
+					? 1
+					: DIMMED;
 			const shown = Math.min(1, Math.max(0, (opened - delay) / POINT_FADE_MS));
 			view.alpha = lit * shown;
 			// The card of the tracked service unfolds from its badge and takes its place.
