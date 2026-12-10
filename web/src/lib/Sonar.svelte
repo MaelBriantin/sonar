@@ -4,7 +4,7 @@
 	import type { LiveView, Observed } from './live';
 	import type { Flow } from './types/Flow';
 	import type { Obstacles, Rect } from './sonar/placement';
-	import { SonarScene, type BadgeBox } from './sonar/scene';
+	import { SonarScene, type BadgeBox, type Chain } from './sonar/scene';
 	import type { Stack } from './types/Stack';
 
 	let {
@@ -16,6 +16,7 @@
 		live,
 		flows,
 		observed,
+		chain,
 		highlighted,
 		onselect,
 		onanchors
@@ -32,6 +33,8 @@
 		flows: Flow[];
 		/** The services seen talking, on this visit and earlier ones. */
 		observed: Observed[];
+		/** Which chains of the pinned service light up. */
+		chain: Chain;
 		/** The services the legend singles out, if it does. */
 		highlighted: string[] | null;
 		onselect: (name: string | null) => void;
@@ -71,6 +74,10 @@
 
 	$effect(() => {
 		scene?.observe(observed);
+	});
+
+	$effect(() => {
+		scene?.showChain(chain);
 	});
 
 	$effect(() => {

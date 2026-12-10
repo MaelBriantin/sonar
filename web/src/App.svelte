@@ -17,7 +17,7 @@
 	import Sonar from './lib/Sonar.svelte';
 	import { tooltip } from './lib/tooltip';
 	import type { Rect } from './lib/sonar/placement';
-	import type { BadgeBox } from './lib/sonar/scene';
+	import type { BadgeBox, Chain } from './lib/sonar/scene';
 	import type { Flow } from './lib/types/Flow';
 	import type { Stack } from './lib/types/Stack';
 
@@ -43,6 +43,8 @@
 
 	/** The traffic between services over the last second. */
 	let flows = $state.raw<Flow[]>([]);
+	/** Which chains of the pinned service light up, as its card switches them. */
+	let chain = $state<Chain>({ down: true, up: false });
 	/** The services seen talking, on this visit and earlier ones, once the stack is known. */
 	let observed = $state.raw<Observed[]>([]);
 	let stackName: string | null = null;
@@ -84,6 +86,7 @@
 		{live}
 		{flows}
 		{observed}
+		{chain}
 		highlighted={singled.length > 0 ? singled.map(({ name }) => name) : null}
 		onselect={select}
 		onanchors={(boxes) => (anchors = boxes)}
@@ -121,6 +124,8 @@
 				{anchor}
 				{live}
 				{observed}
+				{chain}
+				onchain={(switched) => (chain = switched)}
 				obstacles={() => sonar?.obstacles() ?? { links: [], points: [] }}
 				onselect={select}
 				onpoint={(point) => (pointed = point)}

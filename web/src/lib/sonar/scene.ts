@@ -81,6 +81,11 @@ const TRACE_MS = 250;
 /** The links of the pinned service, as bright and as wide on screen as this. */
 const TRACE = { alpha: 0.7, width: 2 };
 /**
+ * Each level further down a chain draws once the one before has arrived, paler and thinner than
+ * it, so that the eye reads the neighbors first. Stars it reaches light up as much, down to `lit`.
+ */
+const LEVEL = { fade: 0.7, thin: 0.85, lit: 0.45 };
+/**
  * The traffic between two services runs along their link as a flow: the link lights up with the
  * bytes going over it, and waves of light run down it from the service that calls to the one it
  * calls, closer together as more goes. Sizes are on screen.
@@ -127,6 +132,14 @@ interface Trace {
 	from: Node;
 	to: Node;
 	observed: boolean;
+	/** How many links away from the pinned service it ends: 1 for its neighbors. */
+	depth: number;
+}
+
+/** Which chains of the pinned service light up: what it depends on, what depends on it. */
+export interface Chain {
+	down: boolean;
+	up: boolean;
 }
 
 interface Point {
@@ -219,6 +232,7 @@ export class SonarScene {
 	} | null = null;
 	/** The path lit from the pinned service, each link with when it starts drawing itself. */
 	private trace: { focus: Node; links: (Trace & { start: number })[] } | null = null;
+	private chain: Chain = { down: true, up: false };
 	/** The time of the frame being drawn. */
 	private now = 0;
 	private fitScale = 1;
@@ -580,12 +594,44 @@ export class SonarScene {
 	}
 
 	/** The links of `focus`, from it to its neighbors: further on, the map turns into a tangle. */
+	/**
+	 * The links of the chains of `focus` that `chain` asks for, level by level: down to the services
+	 * that depend on nothing, up to those nothing depends on. A service sits at the level it is
+	 * reached first, and each link leads one level further.
+	 */
 	private traceFrom(focus: Node): Trace[] {
-		return (this.layout?.links ?? []).flatMap(({ source, target, observed }) => {
-			if (source === focus) return [{ from: focus, to: target, observed }];
-			if (target === focus) return [{ from: focus, to: source, observed }];
-			return [];
-		});
+		const links = this.layout?.links ?? [];
+		const traces: Trace[] = [];
+		for (const way of ['down', 'up'] as const) {
+			if (!this.chain[way]) continue;
+			const depths = new Map<Node, number>([[focus, 0]]);
+			let level = [focus];
+			for (let depth = 1; level.length > 0; depth++) {
+				const next: Node[] = [];
+				for (const { source, target, observed } of links) {
+					const [from, to] = way === 'down' ? [source, target] : [target, source];
+					if (!level.includes(from)) continue;
+					const known = depths.get(to);
+					if (known !== undefined && known < depth) continue;
+					if (known === undefined) {
+						depths.set(to, depth);
+						next.push(to);
+					}
+					traces.push({ from, to, observed, depth });
+				}
+				level = next;
+			}
+		}
+		return traces;
+	}
+
+	/** Lights up the chains of the pinned service that `chain` asks for, the others going out. */
+	showChain(chain: Chain) {
+		this.chain = chain;
+		if (this.trace) {
+			const { focus } = this.trace;
+			this.trace = { focus, links: this.schedule(this.traceFrom(focus)) };
+		}
 	}
 
 	/**
@@ -595,7 +641,9 @@ export class SonarScene {
 	private framing(name: string, scale: number): number {
 		const focus = this.points.find(({ node }) => node.service.name === name)?.node;
 		if (!focus) return scale;
-		const path = new Set([focus, ...this.traceFrom(focus).map(({ to }) => to)]);
+		// Its neighbors only: a whole chain would zoom the map out too far to read it.
+		const neighbors = this.traceFrom(focus).filter(({ depth }) => depth === 1);
+		const path = new Set([focus, ...neighbors.map(({ to }) => to)]);
 		const { width, height } = this.app.screen;
 		let fit = scale;
 		for (const { node, size } of this.points) {
@@ -646,7 +694,7 @@ export class SonarScene {
 		);
 		return links.map((link) => ({
 			...link,
-			start: shown.has(key(link.from, link.to)) ? -Infinity : this.now
+			start: shown.has(key(link.from, link.to)) ? -Infinity : this.now + (link.depth - 1) * TRACE_MS
 		}));
 	}
 
@@ -804,11 +852,13 @@ export class SonarScene {
 				this.edges.stroke({ width: 1.5 * line, color, alpha: 0.6 });
 			}
 		}
-		/** The neighbors the links have reached. */
-		const reached = new Set<Node>();
-		const arrivals: { node: Node; glow: number }[] = [];
-		for (const { from, to, start, observed } of this.trace?.links ?? []) {
+		/** The services the links have reached, at the level each was reached first. */
+		const reached = new Map<Node, number>();
+		const arrivals: { node: Node; glow: number; depth: number }[] = [];
+		for (const { from, to, start, observed, depth } of this.trace?.links ?? []) {
+			if (this.now < start) continue;
 			const progress = Math.min(1, (this.now - start) / TRACE_MS);
+			const fade = LEVEL.fade ** (depth - 1);
 			const a = this.at(from);
 			const b = this.at(to);
 			const eased = 1 - (1 - progress) ** 3;
@@ -817,17 +867,17 @@ export class SonarScene {
 				.moveTo(a.x, a.y)
 				.lineTo(tip.x, tip.y)
 				.stroke({
-					width: TRACE.width * line,
+					width: TRACE.width * LEVEL.thin ** (depth - 1) * line,
 					color: observed ? OBSERVED.color : ACTIVE,
-					alpha: TRACE.alpha
+					alpha: TRACE.alpha * fade
 				});
 			if (progress < 1) {
-				this.edges.circle(tip.x, tip.y, 2.5 * line).fill({ color: ACTIVE, alpha: 1 });
+				this.edges.circle(tip.x, tip.y, 2.5 * line).fill({ color: ACTIVE, alpha: fade });
 				continue;
 			}
-			reached.add(to);
+			reached.set(to, Math.min(depth, reached.get(to) ?? depth));
 			const glow = (this.now - start - TRACE_MS) / ARRIVAL_MS;
-			if (glow < 1) arrivals.push({ node: to, glow });
+			if (glow < 1) arrivals.push({ node: to, glow, depth });
 		}
 		if (focus && pointed) {
 			this.line(focus, pointed);
@@ -862,15 +912,19 @@ export class SonarScene {
 			const { x, y } = this.at(node);
 			view.position.set(x, y);
 			view.scale.set(unzoom);
-			// Lit in full as its link reaches it, so that active and inactive stay apart.
+			// Lit as its link reaches it, so that active and inactive stay apart: in full for a
+			// neighbor, less further down a chain.
+			const depth = reached.get(node);
 			const lit =
 				(!focus && (!this.highlighted || this.highlighted.has(name))) ||
 				node === focus ||
 				node === pointed ||
-				reached.has(node) ||
+				depth === 1 ||
 				node.service.name === this.hovered
 					? 1
-					: DIMMED;
+					: depth !== undefined
+						? Math.max(LEVEL.lit, LEVEL.fade ** (depth - 1))
+						: DIMMED;
 			const shown = Math.min(1, Math.max(0, (opened - delay) / POINT_FADE_MS));
 			view.alpha = lit * shown;
 			if (alert) {
@@ -900,11 +954,13 @@ export class SonarScene {
 				.circle(x, y, 11 * unzoom)
 				.stroke({ width: 1.5 * unzoom, color: this.colorOf(selected), alpha: 0.9 });
 		}
-		for (const { node, glow } of arrivals) {
+		for (const { node, glow, depth } of arrivals) {
 			const { x, y } = this.at(node);
-			this.selection
-				.circle(x, y, (6 + 10 * glow) * unzoom)
-				.stroke({ width: 1.5 * unzoom, color: ACTIVE, alpha: TRACE.alpha * (1 - glow) });
+			this.selection.circle(x, y, (6 + 10 * glow) * unzoom).stroke({
+				width: 1.5 * unzoom,
+				color: ACTIVE,
+				alpha: TRACE.alpha * LEVEL.fade ** (depth - 1) * (1 - glow)
+			});
 		}
 		const flared = find(this.flare?.name ?? null);
 		const flare = this.flare && (this.now - this.flare.at) / FLARE_MS;

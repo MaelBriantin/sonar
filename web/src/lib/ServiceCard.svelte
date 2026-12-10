@@ -54,7 +54,7 @@
 		type Offset,
 		type Rect
 	} from './sonar/placement';
-	import type { BadgeBox } from './sonar/scene';
+	import type { BadgeBox, Chain } from './sonar/scene';
 	import { dependents, isActive, routes } from './stack';
 	import type { Service } from './types/Service';
 	import type { ServiceDetail } from './types/ServiceDetail';
@@ -66,6 +66,8 @@
 		anchor,
 		live,
 		observed,
+		chain,
+		onchain,
 		obstacles,
 		onselect,
 		onpoint,
@@ -79,6 +81,9 @@
 		live: LiveView | null;
 		/** The services seen talking, on this visit and earlier ones. */
 		observed: Observed[];
+		/** Which chains of the service light up on the map: its sections switch them. */
+		chain: Chain;
+		onchain: (chain: Chain) => void;
 		obstacles: () => Obstacles;
 		onselect: (name: string) => void;
 		/** The service a chip is hovered for, to single it out on the map. */
@@ -539,7 +544,19 @@
 				</dl>
 
 				{#if service.depends_on.length > 0}
-					<h3>depends on</h3>
+					<h3>
+						<button
+							class="chain"
+							class:on={chain.down}
+							aria-pressed={chain.down}
+							onclick={() => onchain({ ...chain, down: !chain.down })}
+							{@attach tooltip(
+								chain.down ? 'Hide the chain on the map' : 'Show the chain on the map'
+							)}
+						>
+							depends on
+						</button>
+					</h3>
 					<div class="chips">
 						{#each service.depends_on as dependency (dependency.service)}
 							{@const target = byName.get(dependency.service)}
@@ -557,7 +574,19 @@
 				{/if}
 
 				{#if usedBy.length > 0}
-					<h3>used by</h3>
+					<h3>
+						<button
+							class="chain"
+							class:on={chain.up}
+							aria-pressed={chain.up}
+							onclick={() => onchain({ ...chain, up: !chain.up })}
+							{@attach tooltip(
+								chain.up ? 'Hide the chain on the map' : 'Show the chain on the map'
+							)}
+						>
+							used by
+						</button>
+					</h3>
 					<div class="chips">
 						{#each usedBy as dependent (dependent.name)}
 							<button
@@ -912,6 +941,19 @@
 
 	.chip:hover {
 		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	/* A section that switches its chain on the map: lit while the chain is. */
+	.chain {
+		font: inherit;
+		letter-spacing: inherit;
+		text-transform: inherit;
+		color: inherit;
+	}
+
+	.chain:hover,
+	.chain.on {
 		color: var(--accent);
 	}
 
