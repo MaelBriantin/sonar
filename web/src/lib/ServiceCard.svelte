@@ -1,9 +1,11 @@
 <script lang="ts">
+	import Minus from '@lucide/svelte/icons/minus';
 	import Plus from '@lucide/svelte/icons/plus';
 	import { flushSync, untrack } from 'svelte';
 	import { cubicOut } from 'svelte/easing';
 	import { serviceDetail } from './api';
 	import { isOverridden } from './origins';
+	import ServiceDetails from './ServiceDetails.svelte';
 	import { ROLE_COLOR, techIcon, techRole } from './tech';
 	import TechIcon from './TechIcon.svelte';
 	import { tooltip } from './tooltip';
@@ -16,6 +18,7 @@
 		type Offset,
 		type Rect
 	} from './sonar/placement';
+	import { BADGE_GAP } from './sonar/layout';
 	import type { BadgeBox } from './sonar/scene';
 	import { dependents, isActive, routes } from './stack';
 	import type { Service } from './types/Service';
@@ -29,10 +32,8 @@
 		obstacles,
 		onselect,
 		onpoint,
-		ondetails,
 		onclose,
-		oncover,
-		hidden
+		oncover
 	}: {
 		stack: Stack;
 		service: Service;
@@ -41,21 +42,32 @@
 		onselect: (name: string) => void;
 		/** The service a chip is hovered for, to single it out on the map. */
 		onpoint: (name: string | null) => void;
-		ondetails: () => void;
 		onclose: () => void;
 		/** Where the card is on screen while it shows, for the map to keep badges out from under it. */
 		oncover: (rect: Rect | null) => void;
-		/** Out of sight behind the details, yet kept: showing it again replays no unfolding. */
-		hidden: boolean;
 	} = $props();
 
 	const WIDTH = 340;
+	/** The border of the card, inside its width: grown or not, its sides stay in place. */
+	const BORDER = 1;
 	const UNFOLD_MS = 160;
+	const GROW_MS = 220;
+	/** Room kept between the grown card and the edges of the window. */
+	const MARGIN = 24;
+	/** The size of the grown card at most. */
+	const SIZE = { width: 960, height: 700, share: 0.8 };
 
 	// Read right away: the card must know its final place when it starts unfolding.
 	let innerWidth = $state(window.innerWidth);
 	let innerHeight = $state(window.innerHeight);
+	/** The height of the card as it is, not grown: the one it is placed by. */
 	let height = $state(0);
+	let measured = $state(0);
+	/** Grown to show the details of the service. */
+	let expanded = $state(false);
+	let card: HTMLElement;
+	let body: HTMLElement;
+	let growing: Animation[] = [];
 
 	const detail = $derived(serviceDetail(service.name));
 	const active = $derived(isActive(service));
@@ -93,9 +105,61 @@
 	});
 
 	$effect(() => {
-		oncover(hidden || height === 0 ? null : { x: rect.x, y: rect.y, width: WIDTH, height });
+		if (!expanded) height = measured;
+	});
+
+	/**
+	 * The card grown: down from its top, so that the header stays where it was, and sideways away
+	 * from the point of the service, so that the point stays in sight. Smaller where the window
+	 * leaves less room.
+	 */
+	const grown = $derived.by(() => {
+		const point =
+			anchor.side === 'right' ? anchor.x - BADGE_GAP : anchor.x + anchor.width + BADGE_GAP;
+		const right = rect.x + WIDTH / 2 >= point;
+		const room = {
+			width: right ? innerWidth - MARGIN - rect.x : rect.x + WIDTH - MARGIN,
+			height: innerHeight - MARGIN - rect.y
+		};
+		const width = Math.max(WIDTH, Math.min(SIZE.width, room.width));
+		const tall = Math.max(height, Math.min(SIZE.height, SIZE.share * innerHeight, room.height));
+		return { x: right ? rect.x : rect.x + WIDTH - width, y: rect.y, width, height: tall };
+	});
+	const box = $derived(expanded ? grown : { x: rect.x, y: rect.y, width: WIDTH, height });
+
+	$effect(() => {
+		oncover(height === 0 ? null : box);
 		return () => oncover(null);
 	});
+
+	/**
+	 * Grows the card into its details, or shrinks it back: the same card changes size from where it
+	 * is, and what it shows fades in once there is room for it.
+	 */
+	function grow(to: boolean) {
+		const from = card.getBoundingClientRect();
+		expanded = to;
+		flushSync();
+		const end = card.getBoundingClientRect();
+		for (const animation of growing) animation.cancel();
+		const options = { duration: GROW_MS, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' };
+		const frame = (r: DOMRect) => ({
+			left: `${r.left}px`,
+			top: `${r.top}px`,
+			width: `${r.width}px`,
+			height: `${r.height}px`
+		});
+		growing = [
+			card.animate([frame(from), frame(end)], options),
+			body.animate([{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], options)
+		];
+	}
+
+	/** Escape shrinks the grown card first, then closes it. */
+	function escape() {
+		if (expanded) grow(false);
+		else onclose();
+	}
 
 	let unfolded = false;
 
@@ -146,107 +210,132 @@
 	}
 </script>
 
-<svelte:window
-	bind:innerWidth
-	bind:innerHeight
-	onkeydown={(e) => e.key === 'Escape' && !hidden && onclose()}
-/>
+<svelte:window bind:innerWidth bind:innerHeight onkeydown={(e) => e.key === 'Escape' && escape()} />
 
 <article
 	class="card"
-	style:visibility={hidden ? 'hidden' : null}
-	style:left="{rect.x}px"
-	style:top="{rect.y}px"
+	class:expanded
+	bind:this={card}
+	style:left="{box.x}px"
+	style:top="{box.y}px"
+	style:width={expanded ? `${box.width}px` : null}
+	style:height={expanded ? `${box.height}px` : null}
 	transition:unfold|global={anchor}
 >
-	<div class="content" style:width="{WIDTH}px" bind:offsetHeight={height}>
+	<div
+		class="content"
+		style:width={expanded ? null : `${WIDTH - 2 * BORDER}px`}
+		bind:offsetHeight={measured}
+	>
 		<header>
 			<span class="dot" class:off={!active} style:--star={ROLE_COLOR[techRole(service.tech)]}
 			></span>
 			{#if icon}<TechIcon {icon} size={15} />{/if}
 			<h2>{service.name}</h2>
-			<button class="more" onclick={ondetails} aria-label="See more" {@attach tooltip('See more')}>
-				<Plus size={16} />
+			{#if expanded}
+				<!-- An enabled service says so by the color of its dot alone. -->
+				{#if service.profiles.length > 0}
+					<span class="muted">profile {service.profiles.join(', ')}</span>
+				{:else if service.replicas === 0}
+					<span class="muted">disabled</span>
+				{/if}
+				<span class="muted image">
+					{#if service.image}image {service.image}{:else if service.build}build {service.build}{/if}
+				</span>
+			{/if}
+			<button
+				class="more"
+				onclick={() => grow(!expanded)}
+				aria-label={expanded ? 'See less' : 'See more'}
+				{@attach tooltip(expanded ? 'See less' : 'See more')}
+			>
+				{#if expanded}<Minus size={16} />{:else}<Plus size={16} />{/if}
 			</button>
 			<button class="close" onclick={onclose} aria-label="Close">×</button>
 		</header>
 
-		<!-- An enabled service says so by the color of its dot alone. -->
-		{#if service.profiles.length > 0}
-			<p class="state">profile {service.profiles.join(', ')}</p>
-		{:else if service.replicas === 0}
-			<p class="state">
-				disabled
-				{#await detail then detail}
-					{@const at = disabledAt(detail)}
-					{#if at}<span class="muted">in {at}</span>{/if}
-				{/await}
-			</p>
-		{/if}
+		<div class="body" bind:this={body}>
+			{#if expanded}
+				<ServiceDetails {detail} />
+			{:else}
+				<!-- An enabled service says so by the color of its dot alone. -->
+				{#if service.profiles.length > 0}
+					<p class="state">profile {service.profiles.join(', ')}</p>
+				{:else if service.replicas === 0}
+					<p class="state">
+						disabled
+						{#await detail then detail}
+							{@const at = disabledAt(detail)}
+							{#if at}<span class="muted">in {at}</span>{/if}
+						{/await}
+					</p>
+				{/if}
 
-		<dl>
-			{#if service.image}
-				<dt>image</dt>
-				<dd>{service.image}</dd>
-			{:else if service.build}
-				<dt>build</dt>
-				<dd>{service.build}</dd>
+				<dl>
+					{#if service.image}
+						<dt>image</dt>
+						<dd>{service.image}</dd>
+					{:else if service.build}
+						<dt>build</dt>
+						<dd>{service.build}</dd>
+					{/if}
+					{#each urls as url (url)}
+						<dt>route</dt>
+						<dd>
+							<a href={url} target="_blank" rel="noreferrer">{url.replace(/^https?:\/\//, '')}</a>
+						</dd>
+					{/each}
+				</dl>
+
+				{#if service.depends_on.length > 0}
+					<h3>depends on</h3>
+					<div class="chips">
+						{#each service.depends_on as dependency (dependency.service)}
+							{@const target = byName.get(dependency.service)}
+							<button
+								class="chip"
+								class:off={target && !isActive(target)}
+								onclick={() => onselect(dependency.service)}
+								onmouseenter={() => onpoint(dependency.service)}
+								onmouseleave={() => onpoint(null)}
+							>
+								{dependency.service}
+							</button>
+						{/each}
+					</div>
+				{/if}
+
+				{#if usedBy.length > 0}
+					<h3>used by</h3>
+					<div class="chips">
+						{#each usedBy as dependent (dependent.name)}
+							<button
+								class="chip"
+								class:off={!isActive(dependent)}
+								onclick={() => onselect(dependent.name)}
+								onmouseenter={() => onpoint(dependent.name)}
+								onmouseleave={() => onpoint(null)}
+							>
+								{dependent.name}
+							</button>
+						{/each}
+					</div>
+				{/if}
+
+				<footer>
+					{#await detail}
+						<span class="muted">reading files…</span>
+					{:then detail}
+						{@const { overridden, variables, unset } = summary(detail)}
+						<span>{overridden} overridden</span>
+						<span>{variables} variables</span>
+						{#if unset > 0}<span class="warning">{unset} unset</span>{/if}
+					{:catch error}
+						<span class="warning">{error.message}</span>
+					{/await}
+				</footer>
 			{/if}
-			{#each urls as url (url)}
-				<dt>route</dt>
-				<dd>
-					<a href={url} target="_blank" rel="noreferrer">{url.replace(/^https?:\/\//, '')}</a>
-				</dd>
-			{/each}
-		</dl>
-
-		{#if service.depends_on.length > 0}
-			<h3>depends on</h3>
-			<div class="chips">
-				{#each service.depends_on as dependency (dependency.service)}
-					{@const target = byName.get(dependency.service)}
-					<button
-						class="chip"
-						class:off={target && !isActive(target)}
-						onclick={() => onselect(dependency.service)}
-						onmouseenter={() => onpoint(dependency.service)}
-						onmouseleave={() => onpoint(null)}
-					>
-						{dependency.service}
-					</button>
-				{/each}
-			</div>
-		{/if}
-
-		{#if usedBy.length > 0}
-			<h3>used by</h3>
-			<div class="chips">
-				{#each usedBy as dependent (dependent.name)}
-					<button
-						class="chip"
-						class:off={!isActive(dependent)}
-						onclick={() => onselect(dependent.name)}
-						onmouseenter={() => onpoint(dependent.name)}
-						onmouseleave={() => onpoint(null)}
-					>
-						{dependent.name}
-					</button>
-				{/each}
-			</div>
-		{/if}
-
-		<footer>
-			{#await detail}
-				<span class="muted">reading files…</span>
-			{:then detail}
-				{@const { overridden, variables, unset } = summary(detail)}
-				<span>{overridden} overridden</span>
-				<span>{variables} variables</span>
-				{#if unset > 0}<span class="warning">{unset} unset</span>{/if}
-			{:catch error}
-				<span class="warning">{error.message}</span>
-			{/await}
-		</footer>
+		</div>
 	</div>
 </article>
 
@@ -266,14 +355,50 @@
 
 	.content {
 		box-sizing: border-box;
-		padding: 14px 16px 12px;
 		opacity: clamp(0, calc((var(--reveal, 1) - 0.6) * 2.5), 1);
 	}
 
 	header {
 		display: flex;
-		align-items: center;
+		align-items: baseline;
 		gap: 8px;
+		padding: 14px 16px 0;
+	}
+
+	/* Text lines up on its baseline, which would lift the rest: it centers itself instead. */
+	header > :global(svg),
+	header > button,
+	.dot {
+		align-self: center;
+	}
+
+	.body {
+		padding: 0 16px 12px;
+	}
+
+	/* Grown, the details fill the card, and scroll inside it. */
+	.expanded .content {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+	}
+
+	.expanded .body {
+		flex: 1;
+		min-height: 0;
+		margin-top: 12px;
+		padding: 0;
+	}
+
+	.expanded h2 {
+		flex: none;
+	}
+
+	.image {
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.dot {

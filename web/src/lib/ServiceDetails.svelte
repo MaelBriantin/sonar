@@ -4,54 +4,24 @@
 	import Copy from '@lucide/svelte/icons/copy';
 	import Eye from '@lucide/svelte/icons/eye';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
-	import Minus from '@lucide/svelte/icons/minus';
-	import { flushSync, onMount } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { serviceDetail } from './api';
 	import { entryId, fileKind, isOverridden } from './origins';
-	import { BADGE_GAP } from './sonar/layout';
-	import type { Rect } from './sonar/placement';
-	import type { BadgeBox } from './sonar/scene';
-	import { isActive } from './stack';
-	import { ROLE_COLOR, techIcon, techRole } from './tech';
-	import TechIcon from './TechIcon.svelte';
 	import { tooltip } from './tooltip';
 	import type { Entry } from './types/Entry';
 	import type { Origin } from './types/Origin';
-	import type { Service } from './types/Service';
+	import type { ServiceDetail } from './types/ServiceDetail';
 	import type { Variable } from './types/Variable';
 
-	let {
-		service,
-		from,
-		badge,
-		onclose,
-		ondismiss
-	}: {
-		service: Service;
-		/** Where the card of the service is: the details grow out of it and fold back into it. */
-		from: Rect | null;
-		/** The badge of the service, under the card: the details grow away from its point. */
-		badge: BadgeBox | null;
-		/** The details folded back into the card. */
-		onclose: () => void;
-		/** The card closed too, once the details folded back into it. */
-		ondismiss: () => void;
-	} = $props();
+	/** The values of the service and where they come from, in the card grown to show them. */
+	let { detail }: { detail: Promise<ServiceDetail> } = $props();
 
 	type Tab = 'overridden' | 'environment' | 'configuration';
 
 	const MASK = '••••••••';
 	/** How long the copy button says it copied. */
 	const COPIED_MS = 1200;
-	const MORPH_MS = 220;
-	/** Room kept between the details and the edges of the window. */
-	const MARGIN = 24;
-	/** The size of the details at most, as in the middle of the window. */
-	const SIZE = { width: 960, height: 700, share: 0.8 };
 
-	let dialog: HTMLDialogElement;
 	/** Picked by the user; until then, the first tab with something in it. */
 	let picked = $state<Tab | null>(null);
 	let query = $state('');
@@ -61,91 +31,6 @@
 	const unfolded = new SvelteSet<string>();
 	let copied = $state<string | null>(null);
 	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-
-	const detail = $derived(serviceDetail(service.name));
-	const icon = $derived(techIcon(service.tech));
-
-	let closing = $state(false);
-	/** Where the details sit when they grow out of the card, rather than in the middle. */
-	let place = $state<Rect | null>(null);
-
-	onMount(() => {
-		dialog.showModal();
-		place = anchor();
-		// The growing measures the details where they now are.
-		flushSync();
-		morph('normal');
-	});
-
-	/**
-	 * Puts the details where the card is: down from its top, so that the header stays where it was,
-	 * and sideways away from the point of the service, so that the point stays in sight. Narrower or
-	 * shorter where the window leaves less room.
-	 */
-	function anchor(): Rect | null {
-		if (!from || !badge) return null;
-		const point = badge.side === 'right' ? badge.x - BADGE_GAP : badge.x + badge.width + BADGE_GAP;
-		const right = from.x + from.width / 2 >= point;
-		const room = {
-			width: right ? innerWidth - MARGIN - from.x : from.x + from.width - MARGIN,
-			height: innerHeight - MARGIN - from.y
-		};
-		const width = Math.max(from.width, Math.min(SIZE.width, room.width));
-		const height = Math.max(
-			from.height,
-			Math.min(SIZE.height, SIZE.share * innerHeight, room.height)
-		);
-		return {
-			x: right ? from.x : from.x + from.width - width,
-			y: from.y,
-			width,
-			height
-		};
-	}
-
-	/**
-	 * Grows the details out of the card, or folds them back into it: the dialog keeps its size and
-	 * shows only the part where the card is, the way the card unfolds from its badge. The content
-	 * fades in once there is room for it.
-	 */
-	function morph(direction: PlaybackDirection): Animation | null {
-		if (!from) return null;
-		const box = dialog.getBoundingClientRect();
-		// The card may stick out of the dialog: the growing starts from the part they share.
-		const inset = [
-			from.y - box.top,
-			box.right - (from.x + from.width),
-			box.bottom - (from.y + from.height),
-			from.x - box.left
-		].map((side) => `${Math.max(0, side)}px`);
-		const options: KeyframeAnimationOptions = {
-			duration: MORPH_MS,
-			easing: 'cubic-bezier(0.33, 1, 0.68, 1)',
-			direction,
-			fill: 'both'
-		};
-		for (const child of dialog.children) {
-			child.animate([{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], options);
-		}
-		return dialog.animate(
-			[{ clipPath: `inset(${inset.join(' ')} round 10px)` }, { clipPath: 'inset(0 round 10px)' }],
-			options
-		);
-	}
-
-	/** Folds the details back into the card, then closes the card as well. */
-	async function dismiss() {
-		await close();
-		ondismiss();
-	}
-
-	/** Folds the details back into the card, and only then closes them. */
-	async function close() {
-		if (closing) return;
-		closing = true;
-		await morph('reverse')?.finished;
-		dialog.close();
-	}
 
 	function hidden(entry: Entry): boolean {
 		return entry.secret && !revealed.has(entryId(entry));
@@ -228,11 +113,6 @@
 		if (!words) return true;
 		const value = hidden(entry) ? '' : (entry.value ?? '');
 		return `${entry.key ?? ''} ${value}`.toLowerCase().includes(words);
-	}
-
-	/** Clicks on the backdrop land on the dialog itself, its content covering the rest. */
-	function clickOutside(event: MouseEvent) {
-		if (event.target === dialog) close();
 	}
 </script>
 
@@ -333,269 +213,130 @@
 	{/if}
 {/snippet}
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<!-- The keyboard closes it through Escape, which the dialog handles itself. -->
-<dialog
-	bind:this={dialog}
-	class:anchored={place !== null}
-	style:left={place && `${place.x}px`}
-	style:top={place && `${place.y}px`}
-	style:width={place && `${place.width}px`}
-	style:height={place && `${place.height}px`}
-	{onclose}
-	oncancel={(event) => {
-		event.preventDefault();
-		close();
-	}}
-	onclick={clickOutside}
-	aria-label="{service.name} details"
->
-	<div class="panel">
-		<header>
-			<span
-				class="dot"
-				class:off={!isActive(service)}
-				style:--star={ROLE_COLOR[techRole(service.tech)]}
-			></span>
-			{#if icon}<TechIcon {icon} size={17} />{/if}
-			<h2>{service.name}</h2>
-			<!-- An enabled service says so by the color of its dot alone. -->
-			{#if service.profiles.length > 0}
-				<span class="muted">profile {service.profiles.join(', ')}</span>
-			{:else if service.replicas === 0}
-				<span class="muted">disabled</span>
+<div class="panel">
+	{#await detail}
+		<p class="muted body">reading files…</p>
+	{:then detail}
+		{@const overridden = detail.entries.filter(isOverridden)}
+		{@const environment = detail.entries.filter((entry) => entry.section === 'environment')}
+		{@const configuration = detail.entries.filter((entry) => entry.section !== 'environment')}
+		{@const tab =
+			picked ??
+			(overridden.length > 0
+				? 'overridden'
+				: environment.length > 0
+					? 'environment'
+					: 'configuration')}
+		{@const whole = configuration.filter((entry) => entry.key === null)}
+		{@const keyed = configuration.filter((entry) => entry.key !== null)}
+
+		<nav>
+			{#each [['overridden', overridden], ['environment', environment], ['configuration', configuration]] as const as [name, entries] (name)}
+				<button class:current={tab === name} onclick={() => (picked = name)}>
+					{name} <span class="muted">{entries.length}</span>
+				</button>
+			{/each}
+			{#if tab === 'environment'}
+				<input class="search" type="search" placeholder="search" bind:value={query} />
 			{/if}
-			<span class="muted image">
-				{#if service.image}image {service.image}{:else if service.build}build {service.build}{/if}
-			</span>
-			<!-- In the place of "see more" on the card: going from one to the other is one click. -->
-			<button class="less" onclick={close} aria-label="See less" {@attach tooltip('See less')}>
-				<Minus size={16} />
-			</button>
-			<button class="close" onclick={dismiss} aria-label="Close">×</button>
-		</header>
+		</nav>
 
-		{#await detail}
-			<p class="muted body">reading files…</p>
-		{:then detail}
-			{@const overridden = detail.entries.filter(isOverridden)}
-			{@const environment = detail.entries.filter((entry) => entry.section === 'environment')}
-			{@const configuration = detail.entries.filter((entry) => entry.section !== 'environment')}
-			{@const tab =
-				picked ??
-				(overridden.length > 0
-					? 'overridden'
-					: environment.length > 0
-						? 'environment'
-						: 'configuration')}
-			{@const whole = configuration.filter((entry) => entry.key === null)}
-			{@const keyed = configuration.filter((entry) => entry.key !== null)}
-
-			<nav>
-				{#each [['overridden', overridden], ['environment', environment], ['configuration', configuration]] as const as [name, entries] (name)}
-					<button class:current={tab === name} onclick={() => (picked = name)}>
-						{name} <span class="muted">{entries.length}</span>
-					</button>
+		<div class="body">
+			{#if tab === 'overridden'}
+				{#each overridden as entry (entryId(entry))}
+					{@const final = entry.origins.length - 1}
+					<section class="entry">
+						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+						<!-- The chevron folds it from the keyboard. -->
+						<div
+							class="row"
+							class:open={unfolded.has(entryId(entry))}
+							class:foldable={foldable(entry)}
+							onclick={(event) => clickRow(event, entry)}
+							{@attach clip(entry, !hidden(entry))}
+						>
+							{@render chevron(entry)}
+							<span class="key clip">{label(entry)}</span>
+							<div class="clip">{@render value(entry)}</div>
+							{@render actions(entry)}
+						</div>
+						<ol class="history">
+							{#each entry.origins as origin, i (i)}
+								<li class:past={i < final}>
+									{@render file(origin.file, origin.line, origin.via_line)}
+									{#if origin.reset}<span class="tag">!reset</span>{/if}
+									<span class="raw">{hidden(entry) ? MASK : (origin.raw ?? '')}</span>
+								</li>
+							{/each}
+						</ol>
+					</section>
+				{:else}
+					<p class="muted">Every value comes from a single place.</p>
 				{/each}
-				{#if tab === 'environment'}
-					<input class="search" type="search" placeholder="search" bind:value={query} />
-				{/if}
-			</nav>
-
-			<div class="body">
-				{#if tab === 'overridden'}
-					{#each overridden as entry (entryId(entry))}
-						{@const final = entry.origins.length - 1}
-						<section class="entry">
-							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-							<!-- The chevron folds it from the keyboard. -->
-							<div
-								class="row"
-								class:open={unfolded.has(entryId(entry))}
-								class:foldable={foldable(entry)}
-								onclick={(event) => clickRow(event, entry)}
-								{@attach clip(entry, !hidden(entry))}
-							>
-								{@render chevron(entry)}
-								<span class="key clip">{label(entry)}</span>
-								<div class="clip">{@render value(entry)}</div>
-								{@render actions(entry)}
+			{:else if tab === 'environment'}
+				{@const found = environment.filter((entry) => matches(entry, query))}
+				{#each groupBy(found, (entry) => last(entry)?.file ?? '') as [path, entries] (path)}
+					<h3>{@render file(path)} <span class="muted">{entries.length}</span></h3>
+					{#each entries as entry (entryId(entry))}
+						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+						<!-- The chevron folds it from the keyboard. -->
+						<div
+							class="row"
+							class:open={unfolded.has(entryId(entry))}
+							class:foldable={foldable(entry)}
+							onclick={(event) => clickRow(event, entry)}
+							{@attach clip(entry, !hidden(entry))}
+						>
+							{@render chevron(entry)}
+							<span class="key clip">{entry.key}</span>
+							<div class="clip">
+								{@render value(entry)}
+								{@render variables(last(entry)?.variables ?? [])}
 							</div>
-							<ol class="history">
-								{#each entry.origins as origin, i (i)}
-									<li class:past={i < final}>
-										{@render file(origin.file, origin.line, origin.via_line)}
-										{#if origin.reset}<span class="tag">!reset</span>{/if}
-										<span class="raw">{hidden(entry) ? MASK : (origin.raw ?? '')}</span>
-									</li>
-								{/each}
-							</ol>
-						</section>
-					{:else}
-						<p class="muted">Every value comes from a single place.</p>
-					{/each}
-				{:else if tab === 'environment'}
-					{@const found = environment.filter((entry) => matches(entry, query))}
-					{#each groupBy(found, (entry) => last(entry)?.file ?? '') as [path, entries] (path)}
-						<h3>{@render file(path)} <span class="muted">{entries.length}</span></h3>
-						{#each entries as entry (entryId(entry))}
-							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-							<!-- The chevron folds it from the keyboard. -->
-							<div
-								class="row"
-								class:open={unfolded.has(entryId(entry))}
-								class:foldable={foldable(entry)}
-								onclick={(event) => clickRow(event, entry)}
-								{@attach clip(entry, !hidden(entry))}
-							>
-								{@render chevron(entry)}
-								<span class="key clip">{entry.key}</span>
-								<div class="clip">
-									{@render value(entry)}
-									{@render variables(last(entry)?.variables ?? [])}
-								</div>
-								{@render actions(entry)}
-								<span class="muted line">
-									:{last(entry)?.line}
-									{#if entry.origins.length > 1}<span {@attach tooltip('overridden')}>↺</span>{/if}
-								</span>
-							</div>
-						{/each}
-					{:else}
-						<p class="muted">No variable{query ? ` matching “${query}”` : ''}.</p>
+							{@render actions(entry)}
+							<span class="muted line">
+								:{last(entry)?.line}
+								{#if entry.origins.length > 1}<span {@attach tooltip('overridden')}>↺</span>{/if}
+							</span>
+						</div>
 					{/each}
 				{:else}
-					{#each whole as entry (entryId(entry))}
-						{@render setting(entry, entry.section)}
+					<p class="muted">No variable{query ? ` matching “${query}”` : ''}.</p>
+				{/each}
+			{:else}
+				{#each whole as entry (entryId(entry))}
+					{@render setting(entry, entry.section)}
+				{/each}
+				{#each groupBy(keyed, (entry) => entry.section) as [section, entries] (section)}
+					<h3>{section}</h3>
+					{#each entries as entry (entryId(entry))}
+						{@render setting(entry, entry.key ?? '')}
 					{/each}
-					{#each groupBy(keyed, (entry) => entry.section) as [section, entries] (section)}
-						<h3>{section}</h3>
-						{#each entries as entry (entryId(entry))}
-							{@render setting(entry, entry.key ?? '')}
-						{/each}
-					{/each}
-				{/if}
-			</div>
-		{:catch error}
-			<p class="warning body">{error.message}</p>
-		{/await}
-	</div>
-</dialog>
+				{/each}
+			{/if}
+		</div>
+	{:catch error}
+		<p class="warning body">{error.message}</p>
+	{/await}
+</div>
 
 <style>
-	dialog {
+	.panel {
 		--compose: #7dd3fc;
 		--override: #fbbf24;
 		--include: #c4b5fd;
 		--env: #86efac;
 
-		width: min(960px, calc(100vw - 64px));
-		/* One size whatever the service or the tab: the content scrolls inside. */
-		height: min(700px, 80vh);
-		/* The card, seen in more detail: it looks the same. */
-		padding: 0;
-		border: 1px solid rgb(125 211 252 / 0.3);
-		border-radius: 10px;
-		background: rgb(8 12 22 / 0.82);
-		backdrop-filter: blur(8px);
-		box-shadow: 0 12px 40px rgb(0 0 0 / 0.55);
-		color: inherit;
-		font-size: 13px;
-	}
-
-	dialog[open] {
-		animation: open 160ms ease-out;
-	}
-
-	/* Light, so that the map shows through the dialog. */
-	/* Where the card is, instead of in the middle of the window. */
-	dialog.anchored {
-		inset: auto;
-		margin: 0;
-	}
-	/* The map stays as it is behind the details. */
-	dialog::backdrop {
-		background: none;
-	}
-
-	@keyframes open {
-		from {
-			opacity: 0;
-			transform: translateY(8px) scale(0.98);
-		}
-	}
-
-	.panel {
 		display: flex;
 		flex-direction: column;
 		height: 100%;
-	}
-
-	/* Text lines up on its baseline, which would lift the icon: it centers itself instead. */
-	header > :global(svg),
-	header > .dot {
-		align-self: center;
-		/* On the lowercase letters of the name, which sit below the middle of its line. */
-		translate: 0 1px;
-	}
-
-	header {
-		display: flex;
-		align-items: baseline;
-		gap: 10px;
-		padding: 16px 20px 12px;
-	}
-
-	.dot {
-		align-self: center;
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: var(--star);
-		box-shadow: 0 0 8px var(--star);
-	}
-
-	.dot.off {
-		background: var(--muted);
-		box-shadow: none;
-	}
-
-	h2 {
-		margin: 0;
-		font-size: 17px;
-		color: var(--accent);
-	}
-
-	.image {
-		flex: 1;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.less {
-		display: flex;
-		align-self: center;
-		color: var(--muted);
-	}
-	.less:hover {
-		color: var(--accent);
-	}
-	.close {
-		font-size: 20px;
-		line-height: 1;
-		color: var(--muted);
-	}
-
-	.close:hover {
-		color: inherit;
 	}
 
 	nav {
 		display: flex;
 		align-items: center;
 		gap: 4px;
-		padding: 0 20px;
+		padding: 0 16px;
 		border-bottom: 1px solid rgb(255 255 255 / 0.06);
 	}
 
@@ -626,7 +367,7 @@
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
-		padding: 12px 20px 20px;
+		padding: 12px 16px 16px;
 		display: grid;
 		grid-template-columns: 14px fit-content(40%) minmax(0, 1fr) auto auto;
 		column-gap: 12px;

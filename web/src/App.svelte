@@ -1,6 +1,5 @@
 <script lang="ts">
 	import ServiceCard from './lib/ServiceCard.svelte';
-	import ServiceDetails from './lib/ServiceDetails.svelte';
 	import Sonar from './lib/Sonar.svelte';
 	import type { Rect } from './lib/sonar/placement';
 	import type { BadgeBox } from './lib/sonar/scene';
@@ -18,10 +17,6 @@
 	let pointed = $state<string | null>(null);
 	/** Where the open card is on screen. */
 	let cover = $state<Rect | null>(null);
-	/** Where the card was when its details opened: they grow out of it and fold back into it. */
-	let origin = $state<{ card: Rect | null; badge: BadgeBox | null }>({ card: null, badge: null });
-	/** The service whose details are open, over the whole map. */
-	let details = $state<string | null>(null);
 	const shown = $derived(selected === null ? [] : [selected]);
 
 	function select(name: string | null) {
@@ -44,8 +39,7 @@
 		onanchors={(boxes) => (anchors = boxes)}
 	/>
 	<p class="status">{stack.name} · {stack.services.length} services</p>
-	<!-- The badge of a newly shown service is only known from the next frame on. The details hide
-	     the card while they are open. -->
+	<!-- The badge of a newly shown service is only known from the next frame on. -->
 	{#each shown as name (name)}
 		{@const service = stack.services.find((s) => s.name === name)}
 		{@const anchor = anchors.find((box) => box.name === name)}
@@ -57,29 +51,11 @@
 				obstacles={() => sonar?.obstacles() ?? { links: [], points: [] }}
 				onselect={select}
 				onpoint={(point) => (pointed = point)}
-				ondetails={() => {
-					origin = { card: cover, badge: anchor };
-					details = name;
-				}}
 				onclose={() => select(null)}
 				oncover={(rect) => (cover = rect)}
-				hidden={details !== null}
 			/>
 		{/if}
 	{/each}
-	{@const opened = stack.services.find((s) => s.name === details)}
-	{#if opened}
-		<ServiceDetails
-			service={opened}
-			from={origin.card}
-			badge={origin.badge}
-			onclose={() => (details = null)}
-			ondismiss={() => {
-				details = null;
-				select(null);
-			}}
-		/>
-	{/if}
 {:catch error}
 	<p class="status error">{error.message}</p>
 {/await}
