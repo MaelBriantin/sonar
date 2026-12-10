@@ -52,9 +52,6 @@ const OPENING_SPREAD_MS = 700;
 const POINT_FADE_MS = 300;
 /** How long links take to fade in, once every point is there. */
 const LINK_FADE_MS = 400;
-/** Points drift this far along their ring and back, on screen, each at its own pace. */
-const FLOAT_PX = 3;
-const FLOAT_MS = { min: 7000, spread: 5000 };
 /** How long the view takes to bring a pinned star to its center, zooming out if its path needs it. */
 const CENTER_MS = 600;
 /** The flare a star gives off when its service is pinned. */
@@ -149,11 +146,6 @@ export class SonarScene {
 	private trace: { focus: Node; links: (Trace & { start: number })[] } | null = null;
 	/** The time of the frame being drawn. */
 	private now = 0;
-	/**
-	 * How long each point has drifted, by service: a point stops while hovered or while its card is
-	 * open, so it stays still under the pointer and its card does not shake.
-	 */
-	private readonly drifted = new Map<string, number>();
 	private fitScale = 1;
 	private drag?: { x: number; y: number; worldX: number; worldY: number; moved: boolean };
 	/** Whether the last press ended a drag: Pixi still reports it as a tap. */
@@ -410,18 +402,9 @@ export class SonarScene {
 		this.world.position.set(pointer.x - anchor.x * scale, pointer.y - anchor.y * scale);
 	}
 
-	/** Where `node` is drawn: drifting a little along its ring, on screen, and back. */
+	/** Where `node` is drawn: stars stay where they are. */
 	private at(node: Node): { x: number; y: number } {
-		const x = node.x ?? 0;
-		const y = node.y ?? 0;
-		const radius = Math.hypot(x, y);
-		if (radius === 0) return { x, y };
-		const seed = hash(node.service.name);
-		const period = FLOAT_MS.min + (seed % 1000) * (FLOAT_MS.spread / 1000);
-		const phase = ((seed >> 10) % 1000) / 1000;
-		const time = this.drifted.get(node.service.name) ?? 0;
-		const drift = (FLOAT_PX / this.world.scale.x) * Math.sin(2 * Math.PI * (time / period + phase));
-		return { x: x - (y / radius) * drift, y: y + (x / radius) * drift };
+		return { x: node.x ?? 0, y: node.y ?? 0 };
 	}
 
 	/** The links of `focus`, from it to its neighbors: further on, the map turns into a tangle. */
@@ -536,17 +519,9 @@ export class SonarScene {
 
 	private draw() {
 		if (!this.layout) return;
-		const now = performance.now();
-		// A hidden tab draws no frames: drifting on from there beats jumping ahead.
-		const elapsed = Math.min(now - (this.now || now), 100);
-		this.now = now;
+		this.now = performance.now();
 		// A pinned service holds the focus: hovering another one lights up its badge, not its links.
 		const hovered = this.selected === null ? this.hovered : null;
-		for (const { node } of this.points) {
-			const name = node.service.name;
-			if (name === this.hovered || this.tracked.includes(name)) continue;
-			this.drifted.set(name, (this.drifted.get(name) ?? 0) + elapsed);
-		}
 		const opened = this.now - this.openedAt;
 		this.drawRings();
 		this.edges.alpha = Math.min(
