@@ -79,6 +79,8 @@
 	const BORDER = 1;
 	const UNFOLD_MS = 160;
 	const GROW_MS = 220;
+	/** How long the card takes to slide over to a new place, as zooming or panning pushed it. */
+	const SLIDE_MS = 250;
 	/** Room left between the star and the line that ties a moved card to it. */
 	const TETHER_GAP = 7;
 	/** Room kept between the card and the edges of the window, as when it is placed. */
@@ -114,12 +116,35 @@
 	/** Chosen as the card opens, then kept: a card moving around on its own would be hard to read. */
 	// svelte-ignore state_referenced_locally
 	let offset = $state<Offset>(defaultOffset(anchor, { width: WIDTH }));
+	/** What is left of the way from its last place to its new one, while the card slides over. */
+	let slide = $state<Offset>({ dx: 0, dy: 0 });
+	let sliding = 0;
 	const rect = $derived(
-		cardRect(anchor, offset, { width: WIDTH, height }, { width: innerWidth, height: innerHeight })
+		cardRect(
+			anchor,
+			{ dx: offset.dx + slide.dx, dy: offset.dy + slide.dy },
+			{ width: WIDTH, height },
+			{ width: innerWidth, height: innerHeight }
+		)
 	);
 
-	/** Opens where it hides the least of the map. */
-	function place(cardHeight: number) {
+	/** Slides the card over to its new place from `start` away, still following its point. */
+	function slideFrom(start: Offset) {
+		cancelAnimationFrame(sliding);
+		const at = performance.now();
+		const step = (now: number) => {
+			const progress = Math.min(1, (now - at) / SLIDE_MS);
+			const left = (1 - progress) ** 3;
+			slide = { dx: start.dx * left, dy: start.dy * left };
+			if (progress < 1) sliding = requestAnimationFrame(step);
+		};
+		step(at);
+	}
+
+	$effect(() => () => cancelAnimationFrame(sliding));
+
+	/** Opens where it hides the least of the map, and slides over there later on, unless `jump`. */
+	function place(cardHeight: number, jump = false) {
 		const best = untrack(() =>
 			placeCard(
 				anchor,
@@ -129,7 +154,10 @@
 				service.name
 			)
 		);
-		if (best.dx !== offset.dx || best.dy !== offset.dy) offset = best;
+		if (best.dx === offset.dx && best.dy === offset.dy) return;
+		if (!jump)
+			slideFrom({ dx: offset.dx + slide.dx - best.dx, dy: offset.dy + slide.dy - best.dy });
+		offset = best;
 	}
 
 	// Zooming or panning can push the card off its badge: it then looks for a better place.
@@ -235,6 +263,8 @@
 		if (expanded) size = { width: target.width, height: target.height };
 		// Back from the grown card to the card it grew from, which the offset is for.
 		const from = expanded && !right ? x + target.width - WIDTH : x;
+		cancelAnimationFrame(sliding);
+		slide = { dx: 0, dy: 0 };
 		offset = { dx: from - anchor.x, dy: y - anchor.y };
 		moved = true;
 	}
@@ -318,7 +348,7 @@
 		// then: folding back runs while other parts update, which a flush would break.
 		if (!unfolded) {
 			unfolded = true;
-			place(node.offsetHeight);
+			place(node.offsetHeight, true);
 			flushSync();
 		}
 		const to = node.getBoundingClientRect();

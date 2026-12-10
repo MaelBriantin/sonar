@@ -54,6 +54,8 @@ const POINT_FADE_MS = 300;
 const LINK_FADE_MS = 400;
 /** How long the view takes to bring a pinned star to its center, zooming out if its path needs it. */
 const CENTER_MS = 600;
+/** How long a badge takes to go over to the other side of its point. */
+const CROSS_MS = 250;
 /** The flare a star gives off when its service is pinned. */
 const FLARE_MS = 700;
 const FLARE_REACH = 26;
@@ -93,6 +95,8 @@ interface Point {
 	placed: boolean;
 	/** Whether its badge went over to the other side of the point, out from under the open card. */
 	flipped: boolean;
+	/** Where its badge set off from when it last went over to the other side, and when. */
+	crossing: { from: number; at: number } | null;
 	halo: Sprite;
 	/** How bright its halo is, before twinkling. */
 	brightness: number;
@@ -313,6 +317,7 @@ export class SonarScene {
 			delay: (Math.hypot(node.x ?? 0, node.y ?? 0) / this.outerRadius()) * OPENING_SPREAD_MS,
 			placed: true,
 			flipped: false,
+			crossing: null,
 			halo,
 			brightness
 		};
@@ -583,6 +588,7 @@ export class SonarScene {
 		// Points and badges keep their size on screen: zooming spreads them instead of growing them.
 		const unzoom = 1 / this.world.scale.x;
 		this.placeBadges();
+		for (const point of this.points) this.cross(point);
 		for (const { node, view, badge, delay, placed, halo, brightness } of this.points) {
 			if (node.active) halo.alpha = brightness * this.twinkle(node);
 			const { x, y } = this.at(node);
@@ -667,6 +673,7 @@ export class SonarScene {
 		);
 		const overlap = (a: Rect, b: Rect) =>
 			a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+		const before = new Map(this.points.map((point) => [point, point.flipped]));
 		const taken: BadgeBox[] = [];
 		/** Badges under the open card, to move out from under it once the others have their place. */
 		const covered: Point[] = [];
@@ -708,14 +715,32 @@ export class SonarScene {
 			if (point.placed) taken.push(box);
 			else this.flip(point, false);
 		}
+		for (const [point, flipped] of before) {
+			if (point.flipped !== flipped) point.crossing = { from: point.badge.x, at: this.now };
+		}
+	}
+
+	/** Moves badges going over to the other side of their point along the way. */
+	private cross(point: Point) {
+		const to = this.badgeX(point);
+		if (!point.crossing) {
+			point.badge.x = to;
+			return;
+		}
+		const progress = Math.min(1, (this.now - point.crossing.at) / CROSS_MS);
+		const eased = 1 - (1 - progress) ** 3;
+		point.badge.x = point.crossing.from + (to - point.crossing.from) * eased;
+		if (progress === 1) point.crossing = null;
 	}
 
 	/** Puts the badge of `point` on the side of the point it was laid out on, or on the other one. */
 	private flip(point: Point, flipped: boolean) {
 		point.flipped = flipped;
-		const { width, height } = point.size;
-		const side = this.sideOf(point);
-		point.badge.position.set(side === 'right' ? BADGE_GAP : -BADGE_GAP - width, -height / 2);
+	}
+
+	/** Where the badge of `point` belongs, from its point: on its side, past the gap. */
+	private badgeX(point: Point): number {
+		return this.sideOf(point) === 'right' ? BADGE_GAP : -BADGE_GAP - point.size.width;
 	}
 
 	private sideOf({ side, flipped }: Point): Side {
@@ -729,7 +754,7 @@ export class SonarScene {
 		const scale = this.world.scale.x;
 		return {
 			name: node.service.name,
-			x: this.world.x + this.at(node).x * scale + badge.x,
+			x: this.world.x + this.at(node).x * scale + this.badgeX(point),
 			y: this.world.y + this.at(node).y * scale + badge.y,
 			width: size.width,
 			height: size.height,
