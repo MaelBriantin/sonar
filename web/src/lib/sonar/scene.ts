@@ -73,6 +73,10 @@ const TRACE_MS = 250;
 /** Each link down the path is this much fainter than the one before, down to a floor. */
 const TRACE_FADE = 0.85;
 const TRACE_FLOOR = 0.4;
+/** On screen, the width of the links of the pinned service itself, then of the rest of its path. */
+const TRACE_WIDTH = { near: 2, far: 1 };
+/** Hovering a point of the path singles out the route to it: the rest of the path fades this far. */
+const ROUTE_ASIDE = 0.12;
 /** How long a point the path reaches glows. */
 const ARRIVAL_MS = 350;
 const MIN_ZOOM = 0.5;
@@ -498,6 +502,17 @@ export class SonarScene {
 		return 1 - (TWINKLE_DEPTH * (1 + Math.sin(2 * Math.PI * (this.now / period + phase)))) / 2;
 	}
 
+	/** The links of the lit path from the pinned service to `node`, if the path goes through it. */
+	private routeTo(node: Node | undefined): Set<Trace> | null {
+		const links = this.trace?.links ?? [];
+		const toward = new Map(links.map((link) => [link.to, link]));
+		let link = node && toward.get(node);
+		if (!link) return null;
+		const route = new Set<Trace>();
+		for (; link; link = toward.get(link.from)) route.add(link);
+		return route;
+	}
+
 	/**
 	 * When each link of a new path starts drawing: the links the path on screen already shows stay
 	 * as they are, and the others draw out from them, one step after another.
@@ -609,18 +624,21 @@ export class SonarScene {
 		/** The points the path has reached, with how many steps away they are. */
 		const reached = new Map<Node, number>();
 		const arrivals: { node: Node; glow: number; alpha: number }[] = [];
-		for (const { from, to, level, start } of this.trace?.links ?? []) {
+		const route = this.routeTo(find(this.hovered));
+		for (const link of this.trace?.links ?? []) {
+			const { from, to, level, start } = link;
 			const progress = Math.min(1, (this.now - start) / TRACE_MS);
 			if (progress <= 0) continue;
-			const alpha = Math.max(TRACE_FLOOR, 0.7 * TRACE_FADE ** (level - 1));
+			const near = level === 1;
+			const faded = Math.max(TRACE_FLOOR, 0.7 * TRACE_FADE ** (level - 1));
+			const onRoute = route?.has(link);
+			const alpha = route ? (onRoute ? 1 : ROUTE_ASIDE) : faded;
+			const width = (onRoute || near ? TRACE_WIDTH.near : TRACE_WIDTH.far) * line;
 			const a = this.at(from);
 			const b = this.at(to);
 			const eased = 1 - (1 - progress) ** 3;
 			const tip = { x: a.x + (b.x - a.x) * eased, y: a.y + (b.y - a.y) * eased };
-			this.edges
-				.moveTo(a.x, a.y)
-				.lineTo(tip.x, tip.y)
-				.stroke({ width: 1.5 * line, color: ACTIVE, alpha });
+			this.edges.moveTo(a.x, a.y).lineTo(tip.x, tip.y).stroke({ width, color: ACTIVE, alpha });
 			if (progress < 1) {
 				this.edges.circle(tip.x, tip.y, 2.5 * line).fill({ color: ACTIVE, alpha: 1 });
 				continue;
