@@ -12,7 +12,7 @@
 	});
 
 	/** Hover a point this long before its card shows, so crossing a crowded area does not flicker. */
-	const HOVER_DELAY = 300;
+	const HOVER_DELAY = 600;
 
 	let selected = $state<string | null>(null);
 	let hovered = $state<string | null>(null);
