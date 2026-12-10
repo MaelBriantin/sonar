@@ -12,6 +12,7 @@
 		pointed,
 		cover,
 		live,
+		highlighted,
 		onselect,
 		onanchors
 	}: {
@@ -23,6 +24,8 @@
 		cover: Rect | null;
 		/** What the containers are doing, once the live feed has spoken. */
 		live: LiveView | null;
+		/** The services the legend singles out, if it does. */
+		highlighted: string[] | null;
 		onselect: (name: string | null) => void;
 		onanchors: (boxes: BadgeBox[]) => void;
 	} = $props();
@@ -72,6 +75,10 @@
 
 	$effect(() => {
 		if (live) scene?.showLive(live);
+	});
+
+	$effect(() => {
+		scene?.highlight(highlighted);
 	});
 </script>
 

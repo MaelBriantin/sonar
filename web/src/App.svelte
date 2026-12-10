@@ -1,5 +1,14 @@
 <script lang="ts">
-	import { follow, isUp, type LiveView } from './lib/live';
+	import {
+		CONDITION_COLOR,
+		CONDITION_LABEL,
+		CONDITIONS,
+		conditionOf,
+		follow,
+		type Condition,
+		type LiveView
+	} from './lib/live';
+	import { isActive } from './lib/stack';
 	import ServiceCard from './lib/ServiceCard.svelte';
 	import Sonar from './lib/Sonar.svelte';
 	import { tooltip } from './lib/tooltip';
@@ -22,9 +31,8 @@
 	const shown = $derived(selected === null ? [] : [selected]);
 	/** What the containers are doing, as Docker says. */
 	let live = $state.raw<LiveView | null>(null);
-	const running = $derived(
-		live?.available ? [...live.services.values()].filter((state) => isUp(state)).length : null
-	);
+	/** The condition the legend singles out on the map. */
+	let picked = $state<Condition | null>(null);
 
 	$effect(() => follow((view) => (live = view)));
 
@@ -37,6 +45,14 @@
 {#await stack}
 	<p class="status">Scanning…</p>
 {:then stack}
+	{@const conditions = live?.available
+		? stack.services.map((service) => ({
+				name: service.name,
+				condition: conditionOf(live, service.name, isActive(service))
+			}))
+		: null}
+	{@const singled =
+		picked === null ? [] : (conditions?.filter(({ condition }) => condition === picked) ?? [])}
 	<Sonar
 		bind:this={sonar}
 		{stack}
@@ -45,16 +61,32 @@
 		{pointed}
 		{cover}
 		{live}
+		highlighted={singled.length > 0 ? singled.map(({ name }) => name) : null}
 		onselect={select}
 		onanchors={(boxes) => (anchors = boxes)}
 	/>
-	<p class="status">
-		{stack.name} · {stack.services.length} services
-		{#if running !== null}· {running} running{/if}
+	<div class="status">
+		<span>{stack.name} · {stack.services.length} services</span>
+		<!-- A legend of the map, which singles out the services of a condition on a click. -->
+		{#each CONDITIONS as condition (condition)}
+			{@const count = conditions?.filter((entry) => entry.condition === condition).length ?? 0}
+			{#if count > 0}
+				<button
+					class="condition"
+					class:picked={picked === condition}
+					style:--star={CONDITION_COLOR[condition]}
+					onclick={() => (picked = picked === condition ? null : condition)}
+				>
+					<span class="mark" class:hollow={condition === 'stopped'}></span>
+					{count}
+					{CONDITION_LABEL[condition]}
+				</button>
+			{/if}
+		{/each}
 		{#if live && !live.available}
-			<span class="muted" {@attach tooltip(live.reason)}>· docker unavailable</span>
+			<span class="muted" {@attach tooltip(live.reason)}>docker unavailable</span>
 		{/if}
-	</p>
+	</div>
 	<!-- The badge of a newly shown service is only known from the next frame on. -->
 	{#each shown as name (name)}
 		{@const service = stack.services.find((s) => s.name === name)}
@@ -82,9 +114,40 @@
 		position: fixed;
 		top: 1rem;
 		left: 1.25rem;
+		display: flex;
+		align-items: center;
+		gap: 14px;
 		margin: 0;
 		font-size: 0.9rem;
 		opacity: 0.7;
+	}
+
+	.condition {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 2px 8px;
+		border: 1px solid transparent;
+		border-radius: 999px;
+	}
+
+	.condition:hover,
+	.condition.picked {
+		border-color: var(--star);
+	}
+
+	/* The star of the condition, as on the map. */
+	.mark {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--star);
+		box-shadow: 0 0 6px var(--star);
+	}
+
+	.mark.hollow {
+		background: none;
+		box-shadow: inset 0 0 0 1.5px var(--star);
 	}
 
 	.muted {

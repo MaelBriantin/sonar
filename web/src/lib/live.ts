@@ -53,6 +53,53 @@ export function signal(state: ServiceState | undefined): 'trouble' | 'waiting' |
 	return null;
 }
 
+/**
+ * How a service stands, for the map to tell at a glance: running; in trouble, unhealthy or stopped
+ * on a failure; waiting for its containers to start; or stopped.
+ */
+export type Condition = 'running' | 'trouble' | 'waiting' | 'stopped';
+
+/** From the most pressing to the least, as the legend lists them. */
+export const CONDITIONS: Condition[] = ['trouble', 'waiting', 'stopped', 'running'];
+
+/** The one color of each condition, on the map and in the card alike. */
+export const CONDITION_COLOR: Record<Condition, string> = {
+	running: '#7dd3fc',
+	trouble: '#f87171',
+	waiting: '#fbbf24',
+	stopped: '#94a3b8'
+};
+
+/** How the legend names each condition. */
+export const CONDITION_LABEL: Record<Condition, string> = {
+	running: 'running',
+	trouble: 'failing',
+	waiting: 'starting',
+	stopped: 'stopped'
+};
+
+/**
+ * How service `name` stands, `null` for one turned off in Compose that runs nothing. Before Docker
+ * says, or without it, a service turned on counts as running, as the map showed it until then.
+ */
+export function conditionOf(
+	view: LiveView | null,
+	name: string,
+	active: boolean
+): Condition | null {
+	if (!view?.available) return active ? 'running' : null;
+	const state = view.services.get(name);
+	const alert = signal(state);
+	if (alert) return alert;
+	if (isUp(state)) return 'running';
+	return active || state ? 'stopped' : null;
+}
+
+/** Whether the star of service `name` shows hollow: turned on, yet running nothing. */
+export function isHollow(view: LiveView | null, name: string): boolean {
+	return view?.available === true && !isUp(view.services.get(name));
+}
+
 /** How long ago `since` was, short: 40 s, 5 min, 2 h, 3 d. */
 function ago(since: string, now: number): string {
 	const seconds = Math.max(0, Math.round((now - Date.parse(since)) / 1000));

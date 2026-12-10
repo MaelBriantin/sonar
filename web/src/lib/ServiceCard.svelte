@@ -27,10 +27,10 @@
 	import { cubicOut } from 'svelte/easing';
 	import { fade } from 'svelte/transition';
 	import { serviceDetail } from './api';
-	import { describe, signal, type LiveView } from './live';
+	import { CONDITION_COLOR, conditionOf, describe, isHollow, signal, type LiveView } from './live';
 	import { isOverridden } from './origins';
 	import ServiceDetails from './ServiceDetails.svelte';
-	import { ROLE_COLOR, techIcon, techRole } from './tech';
+	import { techIcon } from './tech';
 	import TechIcon from './TechIcon.svelte';
 	import { tooltip } from './tooltip';
 	import {
@@ -124,6 +124,8 @@
 		return () => clearInterval(timer);
 	});
 	const active = $derived(isActive(service));
+	/** How the service stands, as its star on the map shows it. */
+	const condition = $derived(conditionOf(live, service.name, active));
 	const icon = $derived(techIcon(service.tech));
 	const usedBy = $derived(dependents(stack, service.name));
 	const urls = $derived(routes(service));
@@ -432,7 +434,11 @@
 			<span class="grip" onpointerdown={drag} {@attach tooltip('Move')}>
 				<GripVertical size={14} />
 			</span>
-			<span class="dot" class:off={!active} style:--star={ROLE_COLOR[techRole(service.tech)]}
+			<span
+				class="dot"
+				class:off={!condition}
+				class:hollow={condition && isHollow(live, service.name)}
+				style:--star={condition && CONDITION_COLOR[condition]}
 			></span>
 			{#if icon}<TechIcon {icon} size={15} />{/if}
 			<h2>{service.name}</h2>
@@ -739,6 +745,12 @@
 		border-radius: 50%;
 		background: var(--star);
 		box-shadow: 0 0 8px var(--star);
+	}
+
+	/* Its service runs nothing: an outline, as its star on the map. */
+	.dot.hollow {
+		background: none;
+		box-shadow: inset 0 0 0 1.5px var(--star);
 	}
 
 	.dot.off {
