@@ -44,6 +44,35 @@ export function followFlows(onflows: (links: Flow[]) => void): () => void {
 	return () => source.close();
 }
 
+/** Two services seen talking: the one that opened the connections, then the other. */
+export type Observed = [string, string];
+
+const OBSERVED_KEY = 'sonar:observed:';
+
+/** The services of stack `stack` seen talking on earlier visits. */
+export function keptObserved(stack: string): Observed[] {
+	try {
+		return JSON.parse(localStorage.getItem(OBSERVED_KEY + stack) ?? '[]');
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * Adds the services talking in `flows` to those of `observed`, kept for the next visits of stack
+ * `stack`. The same list, when none talked for the first time.
+ */
+export function observe(stack: string, observed: Observed[], flows: Flow[]): Observed[] {
+	const known = new Set(observed.map(([from, to]) => `${from} ${to}`));
+	const fresh: Observed[] = flows
+		.filter(({ from, to }) => from !== to && !known.has(`${from} ${to}`))
+		.map(({ from, to }) => [from, to]);
+	if (fresh.length === 0) return observed;
+	const all = [...observed, ...fresh];
+	localStorage.setItem(OBSERVED_KEY + stack, JSON.stringify(all));
+	return all;
+}
+
 /** Whether a service has a container running. */
 export function isUp(state: ServiceState | undefined): boolean {
 	return state !== undefined && state.running > 0;

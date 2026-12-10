@@ -11,7 +11,7 @@ import {
 	type FederatedPointerEvent
 } from 'pixi.js';
 import type { Obstacles, Rect } from './placement';
-import { CONDITION_COLOR, conditionOf, isHollow, type LiveView } from '../live';
+import { CONDITION_COLOR, conditionOf, isHollow, type LiveView, type Observed } from '../live';
 import type { Flow } from '../types/Flow';
 import { techIcon } from '../tech';
 import type { Service } from '../types/Service';
@@ -19,6 +19,7 @@ import type { Stack } from '../types/Stack';
 import {
 	BADGE_GAP,
 	createLayout,
+	linked,
 	POINT_REACH,
 	RING_GAP,
 	type Layout,
@@ -94,9 +95,11 @@ const FLOW = {
 	/** How long the light of a link takes to follow a change of traffic. */
 	easeMs: 600,
 	color: 0x7dd3fc,
-	/** The link of two services that talk without a link between them in Compose. */
-	undeclared: 0xc4b5fd
+	/** On a link seen in the traffic only. */
+	observed: 0xc4b5fd
 };
+/** The links seen in the traffic only, dashed: pixels of each dash and of each gap, on screen. */
+const OBSERVED = { color: 0xc4b5fd, dash: 3, gap: 4 };
 /** How much light `bytes` a second give, from 0 to 1: about 1 for 10 MB a second. */
 function flowLevel(bytes: number): number {
 	return Math.min(1, Math.log2(1 + bytes / 1024) / 13);
@@ -108,8 +111,6 @@ const BUSY_GLOW = { alpha: 1.2, size: 0.5 };
 interface Stream {
 	from: Node;
 	to: Node;
-	/** Whether Compose links them, either way: otherwise the traffic draws its own path. */
-	declared: boolean;
 	/** How much light the traffic gives, now and as it was last told. */
 	level: number;
 	target: number;
@@ -125,6 +126,7 @@ const MAX_ZOOM = 6;
 interface Trace {
 	from: Node;
 	to: Node;
+	observed: boolean;
 }
 
 interface Point {
@@ -269,12 +271,13 @@ export class SonarScene {
 		return new SonarScene(app, options);
 	}
 
-	show(stack: Stack) {
+	/** Lays out `stack`, its services drawn together by their links: those of `observed` included. */
+	show(stack: Stack, observed: Observed[]) {
 		this.layout?.simulation.stop();
 		this.names.clear();
 		this.pointLayer.removeChildren().forEach((child) => child.destroy({ children: true }));
 
-		this.layout = createLayout(stack, badgeSize);
+		this.layout = createLayout(stack, badgeSize, observed);
 		this.points = this.layout.nodes.map((node) => this.createPoint(node));
 		this.placedFor = '';
 		this.openedAt = performance.now();
@@ -334,6 +337,25 @@ export class SonarScene {
 		this.covered = rect;
 	}
 
+	/**
+	 * Links the services of `observed` that talk without a link between them, where they are: the
+	 * map lays them out together from the next load on, not under the eyes of who looks at it.
+	 */
+	observe(observed: Observed[]) {
+		if (!this.layout) return;
+		const find = (name: string) => this.points.find(({ node }) => node.service.name === name)?.node;
+		for (const [from, to] of observed) {
+			const source = find(from);
+			const target = find(to);
+			if (!source || !target || source === target || linked(this.layout.links, source, target)) {
+				continue;
+			}
+			this.layout.links.push({ source, target, observed: true });
+			source.neighbors.add(target.service.name);
+			target.neighbors.add(source.service.name);
+		}
+	}
+
 	/** Sets the traffic between services from what went over the last second. */
 	showFlows(flows: Flow[]) {
 		for (const stream of this.streams.values()) stream.target = 0;
@@ -346,10 +368,6 @@ export class SonarScene {
 			const stream = this.streams.get(key) ?? {
 				from,
 				to,
-				declared: (this.layout?.links ?? []).some(
-					({ source, target }) =>
-						(source === from && target === to) || (source === to && target === from)
-				),
 				level: 0,
 				target: 0,
 				phase: 0
@@ -563,9 +581,9 @@ export class SonarScene {
 
 	/** The links of `focus`, from it to its neighbors: further on, the map turns into a tangle. */
 	private traceFrom(focus: Node): Trace[] {
-		return (this.layout?.links ?? []).flatMap(({ source, target }) => {
-			if (source === focus) return [{ from: focus, to: target }];
-			if (target === focus) return [{ from: focus, to: source }];
+		return (this.layout?.links ?? []).flatMap(({ source, target, observed }) => {
+			if (source === focus) return [{ from: focus, to: target, observed }];
+			if (target === focus) return [{ from: focus, to: source, observed }];
 			return [];
 		});
 	}
@@ -666,7 +684,11 @@ export class SonarScene {
 			const b = this.at(to);
 			const length = Math.hypot(b.x - a.x, b.y - a.y) * scale;
 			const pieces = Math.max(1, Math.round(length / FLOW.step));
-			const color = stream.declared ? FLOW.color : FLOW.undeclared;
+			const declared = (this.layout?.links ?? []).some(
+				({ source, target, observed }) =>
+					!observed && ((source === from && target === to) || (source === to && target === from))
+			);
+			const color = declared ? FLOW.color : FLOW.observed;
 			const width = (1 + 1.5 * level) / scale;
 			// Light traffic still shows, and fades out to nothing as it stops.
 			const shown = Math.min(1, 8 * level) * (0.35 + 0.65 * level);
@@ -685,10 +707,26 @@ export class SonarScene {
 		this.before = this.now;
 	}
 
-	private line(source: Node, target: Node) {
+	/** The link from `source` to `target`, dashed when it was only seen in the traffic. */
+	private line(source: Node, target: Node, dashed = false) {
 		const from = this.at(source);
 		const to = this.at(target);
-		this.edges.moveTo(from.x, from.y).lineTo(to.x, to.y);
+		if (!dashed) {
+			this.edges.moveTo(from.x, from.y).lineTo(to.x, to.y);
+			return;
+		}
+		const length = Math.hypot(to.x - from.x, to.y - from.y);
+		const scale = this.world.scale.x;
+		const period = (OBSERVED.dash + OBSERVED.gap) / scale;
+		for (let at = 0; at < length; at += period) {
+			const end = Math.min(length, at + OBSERVED.dash / scale);
+			this.edges
+				.moveTo(from.x + ((to.x - from.x) * at) / length, from.y + ((to.y - from.y) * at) / length)
+				.lineTo(
+					from.x + ((to.x - from.x) * end) / length,
+					from.y + ((to.y - from.y) * end) / length
+				);
+		}
 	}
 
 	/** The rings, which a slow wave lights up from the center out. */
@@ -747,23 +785,29 @@ export class SonarScene {
 		}
 
 		this.edges.clear();
-		for (const { source, target } of this.layout.links) {
-			if (source === focus || target === focus) continue;
-			if (source === glanced || target === glanced) continue;
-			this.line(source, target);
-		}
 		const line = 1 / this.world.scale.x;
-		this.edges.stroke({ width: line, color: ACTIVE, alpha: focus ? 0.05 : 0.18 });
-		if (glanced) {
-			for (const { source, target } of this.layout.links) {
-				if (source === glanced || target === glanced) this.line(source, target);
+		// The links Compose declares, then those only seen in the traffic, each kind in its color.
+		for (const kind of [false, true]) {
+			const color = kind ? OBSERVED.color : ACTIVE;
+			for (const { source, target, observed } of this.layout.links) {
+				if (observed !== kind) continue;
+				if (source === focus || target === focus) continue;
+				if (source === glanced || target === glanced) continue;
+				this.line(source, target, observed);
 			}
-			this.edges.stroke({ width: 1.5 * line, color: ACTIVE, alpha: 0.6 });
+			this.edges.stroke({ width: line, color, alpha: focus ? 0.05 : 0.18 });
+			if (glanced) {
+				for (const { source, target, observed } of this.layout.links) {
+					if (observed !== kind) continue;
+					if (source === glanced || target === glanced) this.line(source, target, observed);
+				}
+				this.edges.stroke({ width: 1.5 * line, color, alpha: 0.6 });
+			}
 		}
 		/** The neighbors the links have reached. */
 		const reached = new Set<Node>();
 		const arrivals: { node: Node; glow: number }[] = [];
-		for (const { from, to, start } of this.trace?.links ?? []) {
+		for (const { from, to, start, observed } of this.trace?.links ?? []) {
 			const progress = Math.min(1, (this.now - start) / TRACE_MS);
 			const a = this.at(from);
 			const b = this.at(to);
@@ -772,7 +816,11 @@ export class SonarScene {
 			this.edges
 				.moveTo(a.x, a.y)
 				.lineTo(tip.x, tip.y)
-				.stroke({ width: TRACE.width * line, color: ACTIVE, alpha: TRACE.alpha });
+				.stroke({
+					width: TRACE.width * line,
+					color: observed ? OBSERVED.color : ACTIVE,
+					alpha: TRACE.alpha
+				});
 			if (progress < 1) {
 				this.edges.circle(tip.x, tip.y, 2.5 * line).fill({ color: ACTIVE, alpha: 1 });
 				continue;

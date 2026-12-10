@@ -27,7 +27,15 @@
 	import { cubicOut } from 'svelte/easing';
 	import { fade } from 'svelte/transition';
 	import { serviceDetail } from './api';
-	import { CONDITION_COLOR, conditionOf, describe, isHollow, signal, type LiveView } from './live';
+	import {
+		CONDITION_COLOR,
+		conditionOf,
+		describe,
+		isHollow,
+		signal,
+		type LiveView,
+		type Observed
+	} from './live';
 	import { isOverridden } from './origins';
 	import ServiceDetails from './ServiceDetails.svelte';
 	import { techIcon } from './tech';
@@ -57,6 +65,7 @@
 		service,
 		anchor,
 		live,
+		observed,
 		obstacles,
 		onselect,
 		onpoint,
@@ -68,6 +77,8 @@
 		anchor: BadgeBox;
 		/** What the containers are doing, once the live feed has spoken. */
 		live: LiveView | null;
+		/** The services seen talking, on this visit and earlier ones. */
+		observed: Observed[];
 		obstacles: () => Obstacles;
 		onselect: (name: string) => void;
 		/** The service a chip is hovered for, to single it out on the map. */
@@ -132,6 +143,17 @@
 	const tint = $derived(condition ? CONDITION_COLOR[condition] : 'var(--muted)');
 	const icon = $derived(techIcon(service.tech));
 	const usedBy = $derived(dependents(stack, service.name));
+	/** The services it was seen talking with, though Compose does not link them. */
+	const talksWith = $derived.by(() => {
+		const declared = new Set([
+			...service.depends_on.map((dependency) => dependency.service),
+			...usedBy.map((dependent) => dependent.name)
+		]);
+		const partners = observed.flatMap(([from, to]) =>
+			from === service.name ? [to] : to === service.name ? [from] : []
+		);
+		return [...new Set(partners)].filter((name) => name !== service.name && !declared.has(name));
+	});
 	const urls = $derived(routes(service));
 	const byName = $derived(new Map(stack.services.map((s) => [s.name, s])));
 
@@ -551,6 +573,26 @@
 					</div>
 				{/if}
 
+				{#if talksWith.length > 0}
+					<h3 {@attach tooltip('Seen in the traffic, without depends_on in Compose')}>
+						talks with
+					</h3>
+					<div class="chips">
+						{#each talksWith as name (name)}
+							{@const partner = byName.get(name)}
+							<button
+								class="chip observed"
+								class:off={partner && !isActive(partner)}
+								onclick={() => onselect(name)}
+								onmouseenter={() => onpoint(name)}
+								onmouseleave={() => onpoint(null)}
+							>
+								{name}
+							</button>
+						{/each}
+					</div>
+				{/if}
+
 				<footer>
 					{#await detail}
 						<span class="muted">reading files…</span>
@@ -871,6 +913,12 @@
 	.chip:hover {
 		border-color: var(--accent);
 		color: var(--accent);
+	}
+
+	/* Seen in the traffic only: dashed and violet, as its link on the map. */
+	.chip.observed {
+		border-style: dashed;
+		border-color: rgb(196 181 253 / 0.5);
 	}
 
 	.chip.off {

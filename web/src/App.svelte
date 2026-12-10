@@ -6,6 +6,9 @@
 		conditionOf,
 		follow,
 		followFlows,
+		keptObserved,
+		observe,
+		type Observed,
 		type Condition,
 		type LiveView
 	} from './lib/live';
@@ -40,7 +43,19 @@
 
 	/** The traffic between services over the last second. */
 	let flows = $state.raw<Flow[]>([]);
-	$effect(() => followFlows((links) => (flows = links)));
+	/** The services seen talking, on this visit and earlier ones, once the stack is known. */
+	let observed = $state.raw<Observed[]>([]);
+	let stackName: string | null = null;
+	stack.then((stack) => {
+		stackName = stack.name;
+		observed = keptObserved(stack.name);
+	});
+	$effect(() =>
+		followFlows((links) => {
+			flows = links;
+			if (stackName) observed = observe(stackName, observed, links);
+		})
+	);
 
 	function select(name: string | null) {
 		selected = name;
@@ -68,6 +83,7 @@
 		{cover}
 		{live}
 		{flows}
+		{observed}
 		highlighted={singled.length > 0 ? singled.map(({ name }) => name) : null}
 		onselect={select}
 		onanchors={(boxes) => (anchors = boxes)}
@@ -104,6 +120,7 @@
 				{service}
 				{anchor}
 				{live}
+				{observed}
 				obstacles={() => sonar?.obstacles() ?? { links: [], points: [] }}
 				onselect={select}
 				onpoint={(point) => (pointed = point)}

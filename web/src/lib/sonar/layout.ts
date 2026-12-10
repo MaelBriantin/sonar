@@ -6,6 +6,7 @@ import {
 	type SimulationLinkDatum,
 	type SimulationNodeDatum
 } from 'd3-force';
+import type { Observed } from '../live';
 import { isActive } from '../stack';
 import type { Service } from '../types/Service';
 import type { Stack } from '../types/Stack';
@@ -48,7 +49,12 @@ export interface Node extends SimulationNodeDatum {
 	side: Side;
 }
 
-export type Link = SimulationLinkDatum<Node> & { source: Node; target: Node };
+export type Link = SimulationLinkDatum<Node> & {
+	source: Node;
+	target: Node;
+	/** Seen in the traffic, the services talking without Compose linking them. */
+	observed: boolean;
+};
 
 export interface Layout {
 	nodes: Node[];
@@ -59,10 +65,15 @@ export interface Layout {
 }
 
 /**
- * Services nothing depends on and that depend on nothing go on an extra outer ring: they are not part
- * of the infrastructure the center stands for.
+ * Services nothing depends on, that depend on nothing and that were never seen talking go on an
+ * extra outer ring: they are not part of the infrastructure the center stands for. Services seen
+ * talking draw together as linked ones do.
  */
-export function createLayout(stack: Stack, badgeSize: (service: Service) => Size): Layout {
+export function createLayout(
+	stack: Stack,
+	badgeSize: (service: Service) => Size,
+	observed: Observed[]
+): Layout {
 	const byName = new Map(stack.services.map((service) => [service.name, service]));
 	const dependents = new Set(
 		stack.services.flatMap((service) => service.depends_on.map((d) => d.service))
@@ -84,8 +95,9 @@ export function createLayout(stack: Stack, badgeSize: (service: Service) => Size
 		return value;
 	};
 
+	const talking = new Set(observed.flat());
 	const isolated = (service: Service) =>
-		service.depends_on.length === 0 && !dependents.has(service.name);
+		service.depends_on.length === 0 && !dependents.has(service.name) && !talking.has(service.name);
 	const connected = stack.services.filter((service) => !isolated(service));
 	const outerRing = Math.max(-1, ...connected.map(depth)) + 1;
 
@@ -103,9 +115,16 @@ export function createLayout(stack: Stack, badgeSize: (service: Service) => Size
 	const links: Link[] = nodes.flatMap((node) =>
 		node.service.depends_on.flatMap((d) => {
 			const target = nodeByName.get(d.service);
-			return target ? [{ source: node, target }] : [];
+			return target ? [{ source: node, target, observed: false }] : [];
 		})
 	);
+	for (const [from, to] of observed) {
+		const source = nodeByName.get(from);
+		const target = nodeByName.get(to);
+		if (source && target && source !== target && !linked(links, source, target)) {
+			links.push({ source, target, observed: true });
+		}
+	}
 	for (const { source, target } of links) {
 		source.neighbors.add(target.service.name);
 		target.neighbors.add(source.service.name);
@@ -131,6 +150,13 @@ export function createLayout(stack: Stack, badgeSize: (service: Service) => Size
 	}
 
 	return { nodes, links, radii, simulation };
+}
+
+/** Whether a link already ties `a` and `b`, either way. */
+export function linked(links: Link[], a: Node, b: Node): boolean {
+	return links.some(
+		({ source, target }) => (source === a && target === b) || (source === b && target === a)
+	);
 }
 
 /**

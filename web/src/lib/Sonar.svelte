@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { LiveView } from './live';
+	import { untrack } from 'svelte';
+	import type { LiveView, Observed } from './live';
 	import type { Flow } from './types/Flow';
 	import type { Obstacles, Rect } from './sonar/placement';
 	import { SonarScene, type BadgeBox } from './sonar/scene';
@@ -14,6 +15,7 @@
 		cover,
 		live,
 		flows,
+		observed,
 		highlighted,
 		onselect,
 		onanchors
@@ -28,6 +30,8 @@
 		live: LiveView | null;
 		/** The traffic between services over the last second. */
 		flows: Flow[];
+		/** The services seen talking, on this visit and earlier ones. */
+		observed: Observed[];
 		/** The services the legend singles out, if it does. */
 		highlighted: string[] | null;
 		onselect: (name: string | null) => void;
@@ -57,8 +61,16 @@
 		};
 	});
 
+	// Laid out once with the services seen talking so far: those seen later join the map as they are.
 	$effect(() => {
-		scene?.show(stack);
+		scene?.show(
+			stack,
+			untrack(() => observed)
+		);
+	});
+
+	$effect(() => {
+		scene?.observe(observed);
 	});
 
 	$effect(() => {
