@@ -113,7 +113,7 @@ function ago(since: string, now: number): string {
 export function describe(state: ServiceState | undefined, now: number): string {
 	if (!state || state.status === 'removed') return 'no container';
 	const parts: string[] = [state.status];
-	if (state.total > 1) parts[0] += ` ${state.running}/${state.total}`;
+	if (state.total > 1 && isUp(state)) parts[0] += ` ${state.running}/${state.total}`;
 	if (state.exit_code !== null && !isUp(state)) parts[0] += ` (${state.exit_code})`;
 	if (state.health && isUp(state)) parts.push(state.health);
 	if (state.status === 'created') parts.push('never started');
