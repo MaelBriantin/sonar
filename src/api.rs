@@ -4,12 +4,17 @@ use axum::{
     Json, Router,
     extract::{Path as UrlPath, State},
     http::StatusCode,
+    response::sse::{Event, KeepAlive, Sse},
     routing::get,
 };
+use futures_util::{Stream, StreamExt};
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::compose::{self, ServiceDetail, Stack};
+use crate::{
+    compose::{self, ServiceDetail, Stack},
+    live,
+};
 
 #[derive(Serialize, TS)]
 #[ts(export)]
@@ -22,6 +27,7 @@ pub fn router(root: Arc<Path>) -> Router {
         .route("/api/info", get(info))
         .route("/api/stack", get(stack))
         .route("/api/services/{name}", get(service))
+        .route("/api/live", get(feed))
         .with_state(root)
 }
 
@@ -36,6 +42,17 @@ async fn stack(State(root): State<Arc<Path>>) -> Result<Json<Stack>, (StatusCode
         .await
         .map(Json)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")))
+}
+
+/// What the containers of the stack are doing, as server-sent events: one `Live` message each.
+async fn feed(
+    State(root): State<Arc<Path>>,
+) -> Result<Sse<impl Stream<Item = Result<Event, axum::Error>>>, (StatusCode, String)> {
+    let stack = compose::load(&root)
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")))?;
+    let events = live::feed(stack.name).map(|live| Event::default().json_data(live));
+    Ok(Sse::new(events).keep_alive(KeepAlive::default()))
 }
 
 async fn service(

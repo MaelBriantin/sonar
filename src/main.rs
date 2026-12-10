@@ -1,5 +1,6 @@
 mod api;
 mod compose;
+mod live;
 
 use std::{
     net::{Ipv4Addr, SocketAddr},
