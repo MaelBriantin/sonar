@@ -94,7 +94,7 @@
 	/** Room kept between the card and the edges of the window, as when it is placed. */
 	const MARGIN = 16;
 	/** The size of the grown card at most, until it is given another by hand. */
-	const SIZE = { width: 960, height: 700, share: 0.8 };
+	const SIZE = { width: 720, height: 520, share: 0.65 };
 
 	// Read right away: the card must know its final place when it starts unfolding.
 	let innerWidth = $state(window.innerWidth);
@@ -107,6 +107,8 @@
 	let card: HTMLElement;
 	let body: HTMLElement;
 	let growing: Animation[] = [];
+	/** Folding back from grown: the content follows the card as it narrows, as when it grows. */
+	let shrinking = $state(false);
 	/** Moved by hand: it then stays where it was put, and a line ties it to its point. */
 	let moved = $state(false);
 	/** Whether the card grew to the right of its point, and keeps to that side while it is grown. */
@@ -186,7 +188,7 @@
 	});
 
 	$effect(() => {
-		if (!expanded) height = measured;
+		if (!expanded && !shrinking) height = measured;
 	});
 
 	/** The point of the service on screen, next to its badge. */
@@ -333,9 +335,14 @@
 		const from = card.getBoundingClientRect();
 		if (to) growth();
 		expanded = to;
+		shrinking = false;
 		flushSync();
 		const end = card.getBoundingClientRect();
 		for (const animation of growing) animation.cancel();
+		if (!to) {
+			shrinking = true;
+			flushSync();
+		}
 		const options = { duration: GROW_MS, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' };
 		const frame = (r: DOMRect) => ({
 			left: `${r.left}px`,
@@ -343,8 +350,10 @@
 			width: `${r.width}px`,
 			height: `${r.height}px`
 		});
+		const resizing = card.animate([frame(from), frame(end)], options);
+		resizing.onfinish = () => (shrinking = false);
 		growing = [
-			card.animate([frame(from), frame(end)], options),
+			resizing,
 			body.animate([{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], options)
 		];
 	}
@@ -425,7 +434,7 @@
 >
 	<div
 		class="content"
-		style:width={expanded ? null : `${WIDTH - 2 * BORDER}px`}
+		style:width={expanded || shrinking ? null : `${WIDTH - 2 * BORDER}px`}
 		bind:offsetHeight={measured}
 	>
 		<header>
