@@ -1,9 +1,19 @@
 <script lang="ts">
+	import { flushSync, untrack } from 'svelte';
 	import { cubicOut } from 'svelte/easing';
 	import { serviceDetail } from './api';
 	import { isOverridden } from './origins';
 	import { techIcon } from './tech';
 	import TechIcon from './TechIcon.svelte';
+	import {
+		cardRect,
+		defaultOffset,
+		isShifted,
+		placeCard,
+		type Obstacles,
+		type Offset,
+		type Rect
+	} from './sonar/placement';
 	import type { BadgeBox } from './sonar/scene';
 	import { dependents, isActive, routes } from './stack';
 	import type { Service } from './types/Service';
@@ -14,6 +24,10 @@
 		stack,
 		service,
 		anchor,
+		shown,
+		others,
+		obstacles,
+		onplace,
 		pinned,
 		onselect,
 		onpoint,
@@ -23,6 +37,12 @@
 		stack: Stack;
 		service: Service;
 		anchor: BadgeBox;
+		/** The services with an open card. */
+		shown: string[];
+		/** Where the other open cards are. */
+		others: Rect[];
+		obstacles: () => Obstacles;
+		onplace: (rect: Rect) => void;
 		/** Clicked rather than hovered: it stays and takes clicks. */
 		pinned: boolean;
 		onselect: (name: string) => void;
@@ -33,7 +53,6 @@
 	} = $props();
 
 	const WIDTH = 340;
-	const MARGIN = 16;
 	const UNFOLD_MS = 160;
 
 	// Read right away: the card must know its final place when it starts unfolding.
@@ -48,23 +67,56 @@
 	const urls = $derived(routes(service));
 	const byName = $derived(new Map(stack.services.map((s) => [s.name, s])));
 
-	const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
-
-	/** Opens from the badge towards its side, then shifts to stay on screen. */
-	const left = $derived(
-		clamp(
-			anchor.side === 'right' ? anchor.x : anchor.x + anchor.width - WIDTH,
-			MARGIN,
-			innerWidth - WIDTH - MARGIN
-		)
+	/** Chosen as the card opens, then kept: a card moving around on its own would be hard to read. */
+	// svelte-ignore state_referenced_locally
+	let offset = $state<Offset>(defaultOffset(anchor, { width: WIDTH }));
+	const rect = $derived(
+		cardRect(anchor, offset, { width: WIDTH, height }, { width: innerWidth, height: innerHeight })
 	);
-	const top = $derived(clamp(anchor.y, MARGIN, innerHeight - height - MARGIN));
+
+	/**
+	 * Opens where it hides the least of the map and of the other cards. The other cards
+	 * are read, not followed: they move when this one does, which would place it again, and so on.
+	 */
+	function place(cardHeight: number) {
+		const best = untrack(() =>
+			placeCard(
+				anchor,
+				{ width: WIDTH, height: cardHeight },
+				{ width: innerWidth, height: innerHeight },
+				obstacles(),
+				others,
+				shown
+			)
+		);
+		if (best.dx !== offset.dx || best.dy !== offset.dy) offset = best;
+	}
+
+	$effect(() => {
+		onplace(rect);
+	});
+
+	// Zooming or panning can push the card off its badge: it then looks for a better place.
+	$effect(() => {
+		const size = { width: WIDTH, height };
+		const screen = { width: innerWidth, height: innerHeight };
+		if (height > 0 && isShifted(anchor, offset, size, screen)) place(height);
+	});
+
+	let unfolded = false;
 
 	/**
 	 * Grows the card out of the badge `from`, and folds it back into it on the way out. The content
 	 * fades in once the card has room for it, through `--reveal`.
 	 */
 	function unfold(node: HTMLElement, from: BadgeBox) {
+		// The card has its size by now: it settles on its place before unfolding towards it. Only
+		// then: folding back runs while other parts update, which a flush would break.
+		if (!unfolded) {
+			unfolded = true;
+			place(node.offsetHeight);
+			flushSync();
+		}
 		const to = node.getBoundingClientRect();
 		const lerp = (start: number, end: number, t: number) => start + (end - start) * t;
 		return {
@@ -109,8 +161,8 @@
 <article
 	class="card"
 	class:pinned
-	style:left="{left}px"
-	style:top="{top}px"
+	style:left="{rect.x}px"
+	style:top="{rect.y}px"
 	transition:unfold|global={anchor}
 >
 	<div class="content" style:width="{WIDTH}px" bind:offsetHeight={height}>

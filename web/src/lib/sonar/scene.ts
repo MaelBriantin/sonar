@@ -9,6 +9,7 @@ import {
 	Texture,
 	type FederatedPointerEvent
 } from 'pixi.js';
+import type { Obstacles } from './placement';
 import { techIcon } from '../tech';
 import type { Service } from '../types/Service';
 import type { Stack } from '../types/Stack';
@@ -162,6 +163,30 @@ export class SonarScene {
 	/** Singles out the point of service `name`, which the user points at outside the canvas. */
 	point(name: string | null) {
 		this.pointed = name;
+	}
+
+	/** The links and points on screen, for a card to keep in sight. */
+	obstacles(): Obstacles {
+		const scale = this.world.scale.x;
+		const screen = (node: Node) => ({
+			x: this.world.x + (node.x ?? 0) * scale,
+			y: this.world.y + (node.y ?? 0) * scale
+		});
+		return {
+			links: (this.layout?.links ?? []).map(({ source, target }) => {
+				const from = screen(source);
+				const to = screen(target);
+				return {
+					source: source.service.name,
+					target: target.service.name,
+					x1: from.x,
+					y1: from.y,
+					x2: to.x,
+					y2: to.y
+				};
+			}),
+			points: this.points.map(({ node }) => screen(node))
+		};
 	}
 
 	/** Follows the points of services `names` on screen, through `onAnchors`. */

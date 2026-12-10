@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import type { Obstacles } from './sonar/placement';
 	import { SonarScene, type BadgeBox } from './sonar/scene';
 	import type { Stack } from './types/Stack';
 
@@ -23,6 +24,11 @@
 
 	let host: HTMLDivElement;
 	let scene = $state<SonarScene>();
+
+	/** The links and points on screen, for a card to keep in sight. */
+	export function obstacles(): Obstacles {
+		return scene?.obstacles() ?? { links: [], points: [] };
+	}
 
 	onMount(() => {
 		let unmounted = false;

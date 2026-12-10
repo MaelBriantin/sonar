@@ -2,6 +2,7 @@
 	import ServiceCard from './lib/ServiceCard.svelte';
 	import ServiceDetails from './lib/ServiceDetails.svelte';
 	import Sonar from './lib/Sonar.svelte';
+	import type { Rect } from './lib/sonar/placement';
 	import type { BadgeBox } from './lib/sonar/scene';
 	import type { Stack } from './lib/types/Stack';
 
@@ -16,6 +17,9 @@
 	let selected = $state<string | null>(null);
 	let hovered = $state<string | null>(null);
 	let anchors = $state<BadgeBox[]>([]);
+	/** Where each open card is, so the next one keeps clear of it. */
+	let cards = $state<Record<string, Rect>>({});
+	let sonar = $state<Sonar>();
 	let pointed = $state<string | null>(null);
 	/** The service whose details are open, over the whole map. */
 	let details = $state<string | null>(null);
@@ -40,6 +44,7 @@
 	<p class="status">Scanning…</p>
 {:then stack}
 	<Sonar
+		bind:this={sonar}
 		{stack}
 		{selected}
 		tracked={shown}
@@ -60,6 +65,12 @@
 					{stack}
 					{service}
 					{anchor}
+					{shown}
+					others={Object.entries(cards)
+						.filter(([other]) => other !== name && shown.includes(other))
+						.map(([, rect]) => rect)}
+					obstacles={() => sonar?.obstacles() ?? { links: [], points: [] }}
+					onplace={(rect) => (cards[name] = rect)}
 					pinned={name === selected}
 					onselect={select}
 					onpoint={(point) => (pointed = point)}
