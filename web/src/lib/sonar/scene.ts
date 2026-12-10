@@ -60,8 +60,21 @@ const RING_WAVE_MS = 6000;
 /** The ping a service sends out when pinned. */
 const PING_MS = 900;
 const PING_REACH = 50;
+/** How long a lit link takes to draw itself; the links one step further start after it. */
+const TRACE_MS = 250;
+/** Each step down the path is this much fainter than the one before. */
+const TRACE_FADE = 0.6;
+/** How long a point the path reaches glows. */
+const ARRIVAL_MS = 350;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 6;
+
+/** A link of the path lit from the focused service, `level` steps away from it. */
+interface Trace {
+	from: Node;
+	to: Node;
+	level: number;
+}
 
 interface Point {
 	node: Node;
@@ -112,6 +125,7 @@ export class SonarScene {
 	private readonly pointer = new Graphics();
 	private selected: string | null = null;
 	private ping: { name: string; at: number } | null = null;
+	private trace: { focus: Node; at: number; links: Trace[] } | null = null;
 	/** The time of the frame being drawn. */
 	private now = 0;
 	/**
@@ -373,6 +387,33 @@ export class SonarScene {
 		return { x: x - (y / radius) * drift, y: y + (x / radius) * drift };
 	}
 
+	/**
+	 * The path from `focus`: down to what it depends on and on to what those depend on, up to what
+	 * depends on it and on to what depends on those. Each point is reached once, by its shortest way.
+	 */
+	private traceFrom(focus: Node): Trace[] {
+		const links = this.layout?.links ?? [];
+		const traces: Trace[] = [];
+		const reached = new Set<Node>([focus]);
+		for (const down of [true, false]) {
+			let current = [focus];
+			for (let level = 1; current.length > 0; level++) {
+				const next: Node[] = [];
+				for (const from of current) {
+					for (const { source, target } of links) {
+						const [near, far] = down ? [source, target] : [target, source];
+						if (near !== from || reached.has(far)) continue;
+						reached.add(far);
+						next.push(far);
+						traces.push({ from, to: far, level });
+					}
+				}
+				current = next;
+			}
+		}
+		return traces;
+	}
+
 	private line(source: Node, target: Node) {
 		const from = this.at(source);
 		const to = this.at(target);
@@ -446,6 +487,9 @@ export class SonarScene {
 			this.points.find(({ node }) => node.service.name === name)?.node;
 		const focus = find(this.hovered ?? this.selected);
 		const pointed = find(this.pointed);
+		if (focus !== this.trace?.focus) {
+			this.trace = focus ? { focus, at: this.now, links: this.traceFrom(focus) } : null;
+		}
 
 		this.edges.clear();
 		for (const { source, target } of this.layout.links) {
@@ -454,12 +498,29 @@ export class SonarScene {
 		}
 		const line = 1 / this.world.scale.x;
 		this.edges.stroke({ width: line, color: ACTIVE, alpha: focus ? 0.05 : 0.18 });
-		if (focus) {
-			for (const { source, target } of this.layout.links) {
-				if (source !== focus && target !== focus) continue;
-				this.line(source, target);
+		/** The points the path has reached, with how many steps away they are. */
+		const reached = new Map<Node, number>();
+		const arrivals: { node: Node; glow: number; alpha: number }[] = [];
+		for (const { from, to, level } of this.trace?.links ?? []) {
+			const start = (this.trace?.at ?? 0) + (level - 1) * TRACE_MS;
+			const progress = Math.min(1, (this.now - start) / TRACE_MS);
+			if (progress <= 0) continue;
+			const alpha = 0.7 * TRACE_FADE ** (level - 1);
+			const a = this.at(from);
+			const b = this.at(to);
+			const eased = 1 - (1 - progress) ** 3;
+			const tip = { x: a.x + (b.x - a.x) * eased, y: a.y + (b.y - a.y) * eased };
+			this.edges
+				.moveTo(a.x, a.y)
+				.lineTo(tip.x, tip.y)
+				.stroke({ width: 1.5 * line, color: ACTIVE, alpha });
+			if (progress < 1) {
+				this.edges.circle(tip.x, tip.y, 2.5 * line).fill({ color: ACTIVE, alpha: 1 });
+				continue;
 			}
-			this.edges.stroke({ width: 1.5 * line, color: ACTIVE, alpha: 0.7 });
+			reached.set(to, level);
+			const glow = (this.now - start - TRACE_MS) / ARRIVAL_MS;
+			if (glow < 1) arrivals.push({ node: to, glow, alpha });
 		}
 		if (focus && pointed) {
 			this.line(focus, pointed);
@@ -473,9 +534,16 @@ export class SonarScene {
 			const { x, y } = this.at(node);
 			view.position.set(x, y);
 			view.scale.set(unzoom);
-			const related = !focus || focus.neighbors.has(node.service.name) || node === pointed;
+			// Lit as the path reaches it, fainter the further down it is.
+			const level = reached.get(node);
+			const lit =
+				!focus || node === focus || node === pointed
+					? 1
+					: level === undefined
+						? DIMMED
+						: Math.max(DIMMED * 3, TRACE_FADE ** (level - 1));
 			const shown = Math.min(1, Math.max(0, (opened - delay) / POINT_FADE_MS));
-			view.alpha = (related ? 1 : DIMMED) * shown;
+			view.alpha = lit * shown;
 			// The card of the tracked service unfolds from its badge and takes its place.
 			badge.visible = !this.tracked.includes(node.service.name) && placed;
 		}
@@ -487,6 +555,12 @@ export class SonarScene {
 			this.selection
 				.circle(x, y, 11 * unzoom)
 				.stroke({ width: 1.5 * unzoom, color: ACTIVE, alpha: 0.9 });
+		}
+		for (const { node, glow, alpha } of arrivals) {
+			const { x, y } = this.at(node);
+			this.selection
+				.circle(x, y, (6 + 10 * glow) * unzoom)
+				.stroke({ width: 1.5 * unzoom, color: ACTIVE, alpha: alpha * (1 - glow) });
 		}
 		const pinged = find(this.ping?.name ?? null);
 		const ping = this.ping && (this.now - this.ping.at) / PING_MS;
