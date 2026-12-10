@@ -45,3 +45,26 @@ fn unquote(value: &str) -> String {
         None => value.to_owned(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_values_with_their_line() {
+        let text = "# comment\n\nA=1\nexport B = two\nC=\"quoted # kept\"\nD=bare # dropped\n";
+        let variables: Vec<_> = parse(text)
+            .into_iter()
+            .map(|variable| (variable.name, variable.value, variable.line))
+            .collect();
+        assert_eq!(
+            variables,
+            [
+                ("A".into(), "1".into(), 3),
+                ("B".into(), "two".into(), 4),
+                ("C".into(), "quoted # kept".into(), 5),
+                ("D".into(), "bare".into(), 6),
+            ]
+        );
+    }
+}

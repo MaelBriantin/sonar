@@ -127,3 +127,33 @@ fn push_with_includes(
     });
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn includes_come_before_the_file_that_includes_them() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/mini-stack");
+        let order: Vec<String> = documents(&root)
+            .unwrap()
+            .iter()
+            .map(|document| {
+                let path: PathBuf = document.path.components().collect();
+                path.strip_prefix(&root).unwrap().display().to_string()
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "docker/traefik.yaml",
+                "docker/mysql.yaml",
+                "docker/redis.yaml",
+                "docker/api.yaml",
+                "docker/front.yaml",
+                "compose.yaml",
+                "compose.override.yaml",
+            ]
+        );
+    }
+}

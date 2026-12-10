@@ -455,3 +455,118 @@ fn display(root: &Path, path: &Path) -> String {
         .display()
         .to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/mini-stack")
+    }
+
+    fn entry(service: &str, section: &str, key: Option<&str>) -> Entry {
+        entries(&fixture(), service, &Value::Null)
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.section == section && entry.key.as_deref() == key)
+            .unwrap_or_else(|| panic!("no {section} {key:?} in {service}"))
+    }
+
+    /// File, line and alias line of each definition, by increasing priority.
+    fn places(entry: &Entry) -> Vec<(&str, u32, Option<u32>)> {
+        entry
+            .origins
+            .iter()
+            .map(|origin| (origin.file.as_str(), origin.line, origin.via_line))
+            .collect()
+    }
+
+    #[test]
+    fn environment_overrides_env_file_and_override_file_comes_last() {
+        let entry = entry("api", "environment", Some("APP_DEBUG"));
+        assert_eq!(
+            places(&entry),
+            [
+                ("envs/api.env", 3, None),
+                ("compose.override.yaml", 16, None)
+            ]
+        );
+    }
+
+    #[test]
+    fn extends_brings_the_parent_as_written_in_its_file() {
+        let name = entry("worker", "environment", Some("APP_NAME"));
+        assert_eq!(
+            places(&name),
+            [("docker/api.yaml", 10, None), ("docker/api.yaml", 27, None)]
+        );
+        // The override of `api` is not part of what `worker` extends.
+        let debug = entry("worker", "environment", Some("APP_DEBUG"));
+        assert_eq!(places(&debug), [("envs/api.env", 3, None)]);
+    }
+
+    #[test]
+    fn reset_drops_what_came_before() {
+        let labels = entry("worker", "labels", None);
+        assert_eq!(places(&labels), [("docker/api.yaml", 25, None)]);
+        assert!(labels.origins[0].reset);
+        let entries = entries(&fixture(), "worker", &Value::Null).unwrap();
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| entry.section == "labels" && entry.key.is_some())
+        );
+    }
+
+    #[test]
+    fn alias_points_to_the_anchor_and_to_where_it_is_used() {
+        let deploy = entry("front", "deploy", None);
+        assert_eq!(places(&deploy), [("compose.override.yaml", 2, Some(9))]);
+    }
+
+    #[test]
+    fn merge_key_points_to_the_anchor_and_to_the_merge() {
+        let restart = entry("redis", "restart", None);
+        assert_eq!(places(&restart), [("compose.override.yaml", 6, Some(12))]);
+    }
+
+    #[test]
+    fn interpolated_variables_come_from_the_include_env_file_or_their_default() {
+        let rule = entry("api", "labels", Some("traefik.http.routers.api.rule"));
+        let variable = &rule.origins[0].variables[0];
+        assert_eq!(variable.name, "APP_HOST");
+        assert!(
+            matches!(&variable.source, VariableSource::File { file, line: 2 } if file == ".env")
+        );
+
+        let image = entry("redis", "image", None);
+        let variable = &image.origins[0].variables[0];
+        assert_eq!(variable.name, "REDIS_VERSION");
+        assert!(matches!(variable.source, VariableSource::Default));
+    }
+
+    #[test]
+    fn env_file_paths_resolve_from_the_include_project_directory() {
+        entry("api", "env_file", Some("envs/api.env"));
+        entry("api", "env_file", Some("envs/api.local.env"));
+    }
+
+    #[test]
+    fn secret_names_are_flagged() {
+        assert!(entry("mysql", "environment", Some("MYSQL_PASSWORD")).secret);
+        assert!(!entry("mysql", "environment", Some("MYSQL_DATABASE")).secret);
+    }
+
+    #[test]
+    fn references_skip_escapes_and_spot_defaults() {
+        assert_eq!(
+            references("$$NOT ${A:-x} $B ${C?required} ${D-y}"),
+            [
+                ("A".to_owned(), true),
+                ("B".to_owned(), false),
+                ("C".to_owned(), false),
+                ("D".to_owned(), true),
+            ]
+        );
+    }
+}
