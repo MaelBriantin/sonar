@@ -8,6 +8,7 @@ import {
 	type SimulationLinkDatum,
 	type SimulationNodeDatum
 } from 'd3-force';
+import { isActive } from '../stack';
 import type { Service } from '../types/Service';
 import type { Stack } from '../types/Stack';
 
@@ -17,6 +18,10 @@ export interface Node extends SimulationNodeDatum {
 	service: Service;
 	ring: number;
 	active: boolean;
+	/** Names of the services it depends on and of those depending on it, itself included. */
+	neighbors: Set<string>;
+	/** Where the settled layout puts it; `x` and `y` travel there from the center when the sonar opens. */
+	home: { x: number; y: number };
 }
 
 export type Link = SimulationLinkDatum<Node> & { source: Node; target: Node };
@@ -69,7 +74,9 @@ export function createLayout(stack: Stack): Layout {
 		return {
 			service,
 			ring,
-			active: service.replicas !== 0 && service.profiles.length === 0,
+			active: isActive(service),
+			neighbors: new Set([service.name]),
+			home: { x: 0, y: 0 },
 			x: Math.cos(angle) * ringRadius(ring),
 			y: Math.sin(angle) * ringRadius(ring)
 		};
@@ -81,12 +88,25 @@ export function createLayout(stack: Stack): Layout {
 			return target ? [{ source: node, target }] : [];
 		})
 	);
+	for (const { source, target } of links) {
+		source.neighbors.add(target.service.name);
+		target.neighbors.add(source.service.name);
+	}
 
 	const simulation = forceSimulation(nodes)
 		.force('radial', forceRadial<Node>((node) => ringRadius(node.ring)).strength(1))
 		.force('link', forceLink<Node, Link>(links).strength(0.05))
 		.force('charge', forceManyBody<Node>().strength(-80))
-		.force('collide', forceCollide<Node>(34));
+		.force('collide', forceCollide<Node>(34))
+		.stop();
+	// Settles the layout up front: points then reach it along a short, steady animation instead of
+	// drifting for seconds under the forces.
+	const ticks = Math.ceil(Math.log(simulation.alphaMin()) / Math.log(1 - simulation.alphaDecay()));
+	simulation.tick(ticks);
+	for (const node of nodes) {
+		node.home = { x: node.x ?? 0, y: node.y ?? 0 };
+		node.x = node.y = 0;
+	}
 
 	return { nodes, links, rings: outerRing + 1, simulation };
 }

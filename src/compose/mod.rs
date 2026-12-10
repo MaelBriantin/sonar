@@ -17,7 +17,7 @@ pub use model::{ServiceDetail, Stack};
 pub async fn load(root: &Path) -> anyhow::Result<Stack> {
     let project: Project = serde_json::from_value(config(root).await?)
         .context("unexpected output from docker compose config")?;
-    Ok(project.into())
+    Ok(project.into_stack(root))
 }
 
 /// The values of service `name` with the files they come from, `None` when the stack has no such
@@ -64,6 +64,7 @@ struct Project {
 #[derive(Deserialize)]
 struct ProjectService {
     image: Option<String>,
+    build: Option<Build>,
     depends_on: Option<BTreeMap<String, ProjectDependency>>,
     networks: Option<BTreeMap<String, serde_json::Value>>,
     volumes: Option<Vec<Mount>>,
@@ -78,19 +79,30 @@ struct ProjectDependency {
 }
 
 #[derive(Deserialize)]
+struct Build {
+    context: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct Deploy {
     replicas: Option<u32>,
 }
 
-impl From<Project> for Stack {
-    fn from(project: Project) -> Self {
-        let services = project
+impl Project {
+    fn into_stack(self, root: &Path) -> Stack {
+        let services = self
             .services
             .unwrap_or_default()
             .into_iter()
             .map(|(name, service)| Service {
                 name,
                 image: service.image,
+                build: service.build.and_then(|build| build.context).map(
+                    |context| match Path::new(&context).strip_prefix(root) {
+                        Ok(relative) => relative.display().to_string(),
+                        Err(_) => context,
+                    },
+                ),
                 depends_on: service
                     .depends_on
                     .unwrap_or_default()
@@ -108,7 +120,7 @@ impl From<Project> for Stack {
             })
             .collect();
         Stack {
-            name: project.name,
+            name: self.name,
             services,
         }
     }

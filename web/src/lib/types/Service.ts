@@ -2,7 +2,11 @@
 import type { Dependency } from "./Dependency";
 import type { Mount } from "./Mount";
 
-export type Service = { name: string, image: string | null, depends_on: Array<Dependency>, networks: Array<string>, volumes: Array<Mount>, labels: { [key in string]: string }, 
+export type Service = { name: string, image: string | null, 
+/**
+ * Build context, relative to the stack folder when it lies inside.
+ */
+build: string | null, depends_on: Array<Dependency>, networks: Array<string>, volumes: Array<Mount>, labels: { [key in string]: string }, 
 /**
  * Empty when the service runs without any profile.
  */

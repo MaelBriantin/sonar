@@ -1,10 +1,23 @@
 :root {
 	color-scheme: dark;
-	font-family: system-ui, sans-serif;
+	font-family: 'JetBrains Mono', monospace;
 	background: #05070d;
 	color: #c8d3e6;
+	--accent: #7dd3fc;
+	--muted: #64748b;
+	--line: rgb(125 211 252 / 0.15);
+	--danger: #f87171;
 }
 
 body {
 	margin: 0;
+}
+
+button {
+	font: inherit;
+	color: inherit;
+	background: none;
+	border: none;
+	padding: 0;
+	cursor: pointer;
 }

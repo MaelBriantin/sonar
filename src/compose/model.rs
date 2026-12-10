@@ -15,6 +15,8 @@ pub struct Stack {
 pub struct Service {
     pub name: String,
     pub image: Option<String>,
+    /// Build context, relative to the stack folder when it lies inside.
+    pub build: Option<String>,
     pub depends_on: Vec<Dependency>,
     pub networks: Vec<String>,
     pub volumes: Vec<Mount>,

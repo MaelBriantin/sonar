@@ -1,16 +1,36 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { SonarScene } from './sonar/scene';
+	import { SonarScene, type BadgeBox } from './sonar/scene';
 	import type { Stack } from './types/Stack';
 
-	let { stack }: { stack: Stack } = $props();
+	let {
+		stack,
+		selected,
+		tracked,
+		pointed,
+		onselect,
+		onhover,
+		onanchor
+	}: {
+		stack: Stack;
+		selected: string | null;
+		tracked: string | null;
+		pointed: string | null;
+		onselect: (name: string | null) => void;
+		onhover: (name: string | null) => void;
+		onanchor: (box: BadgeBox | null) => void;
+	} = $props();
 
 	let host: HTMLDivElement;
 	let scene = $state<SonarScene>();
 
 	onMount(() => {
 		let unmounted = false;
-		SonarScene.create(host).then((created) => {
+		SonarScene.create(host, {
+			onSelect: (name) => onselect(name),
+			onHover: (name) => onhover(name),
+			onAnchor: (box) => onanchor(box)
+		}).then((created) => {
 			if (unmounted) created.destroy();
 			else scene = created;
 		});
@@ -22,6 +42,18 @@
 
 	$effect(() => {
 		scene?.show(stack);
+	});
+
+	$effect(() => {
+		scene?.select(selected);
+	});
+
+	$effect(() => {
+		scene?.track(tracked);
+	});
+
+	$effect(() => {
+		scene?.point(pointed);
 	});
 </script>
 
