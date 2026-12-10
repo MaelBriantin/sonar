@@ -77,6 +77,12 @@ const TRACE_FLOOR = 0.4;
 const TRACE_WIDTH = { near: 2, far: 1 };
 /** Hovering a point of the path singles out the route to it: the rest of the path fades this far. */
 const ROUTE_ASIDE = 0.12;
+/**
+ * A link of the path fades from where it starts to where it leads, down to this share of its
+ * brightness, so that it shows which way it goes. Drawn in pieces: one stroke has one color.
+ */
+const TRACE_END = 0.3;
+const TRACE_PIECES = 8;
 /** How long a point the path reaches glows. */
 const ARRIVAL_MS = 350;
 const MIN_ZOOM = 0.5;
@@ -638,7 +644,16 @@ export class SonarScene {
 			const b = this.at(to);
 			const eased = 1 - (1 - progress) ** 3;
 			const tip = { x: a.x + (b.x - a.x) * eased, y: a.y + (b.y - a.y) * eased };
-			this.edges.moveTo(a.x, a.y).lineTo(tip.x, tip.y).stroke({ width, color: ACTIVE, alpha });
+			const along = (t: number) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+			for (let i = 0; i < TRACE_PIECES && i / TRACE_PIECES < eased; i++) {
+				const pieceFrom = along(i / TRACE_PIECES);
+				const pieceTo = along(Math.min(eased, (i + 1) / TRACE_PIECES));
+				const fade = 1 - (1 - TRACE_END) * ((i + 0.5) / TRACE_PIECES);
+				this.edges
+					.moveTo(pieceFrom.x, pieceFrom.y)
+					.lineTo(pieceTo.x, pieceTo.y)
+					.stroke({ width, color: ACTIVE, alpha: alpha * fade });
+			}
 			if (progress < 1) {
 				this.edges.circle(tip.x, tip.y, 2.5 * line).fill({ color: ACTIVE, alpha: 1 });
 				continue;
