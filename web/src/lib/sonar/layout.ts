@@ -65,9 +65,10 @@ export interface Layout {
 }
 
 /**
- * Services nothing depends on, that depend on nothing and that were never seen talking go on an
- * extra outer ring: they are not part of the infrastructure the center stands for. Services seen
- * talking draw together as linked ones do.
+ * Services nothing depends on and that depend on nothing go on an extra outer ring: they are not part
+ * of the infrastructure the center stands for. A service seen calling another, without Compose
+ * linking them, depends on it as far as the rings go; it draws them together less than a link
+ * Compose declares, so that the rings keep their order.
  */
 export function createLayout(
 	stack: Stack,
@@ -75,19 +76,30 @@ export function createLayout(
 	observed: Observed[]
 ): Layout {
 	const byName = new Map(stack.services.map((service) => [service.name, service]));
-	const dependents = new Set(
-		stack.services.flatMap((service) => service.depends_on.map((d) => d.service))
+	// What each service depends on: in Compose, or as seen in the traffic between services Compose
+	// does not link either way.
+	const declared = (a: string, b: string) =>
+		byName.get(a)?.depends_on.some((d) => d.service === b) ||
+		byName.get(b)?.depends_on.some((d) => d.service === a);
+	const calls = new Map(
+		stack.services.map((service) => [service.name, service.depends_on.map((d) => d.service)])
 	);
+	for (const [from, to] of observed) {
+		if (from === to || !byName.has(to) || declared(from, to)) continue;
+		calls.get(from)?.push(to);
+	}
+	const dependents = new Set([...calls.values()].flat());
 	const depths = new Map<string, number>();
 	const depth = (service: Service): number => {
 		const known = depths.get(service.name);
 		if (known !== undefined) return known;
-		// Compose rejects dependency cycles, the guard only keeps a broken input from looping.
+		// Compose rejects dependency cycles, but two services may call each other: the guard keeps
+		// them from looping.
 		depths.set(service.name, 0);
 		const value = Math.max(
 			0,
-			...service.depends_on
-				.map((d) => byName.get(d.service))
+			...(calls.get(service.name) ?? [])
+				.map((name) => byName.get(name))
 				.filter((s) => s !== undefined)
 				.map((s) => depth(s) + 1)
 		);
@@ -95,9 +107,8 @@ export function createLayout(
 		return value;
 	};
 
-	const talking = new Set(observed.flat());
 	const isolated = (service: Service) =>
-		service.depends_on.length === 0 && !dependents.has(service.name) && !talking.has(service.name);
+		(calls.get(service.name) ?? []).length === 0 && !dependents.has(service.name);
 	const connected = stack.services.filter((service) => !isolated(service));
 	const outerRing = Math.max(-1, ...connected.map(depth)) + 1;
 
@@ -132,7 +143,10 @@ export function createLayout(
 	spread(nodes, links, outerRing + 1);
 
 	const simulation = forceSimulation(nodes)
-		.force('link', forceLink<Node, Link>(links).strength(0.05))
+		.force(
+			'link',
+			forceLink<Node, Link>(links).strength(({ observed }) => (observed ? 0.02 : 0.05))
+		)
 		.force('charge', forceManyBody<Node>().strength(-80))
 		.force('boxes', forceBoxes(nodes))
 		.stop();
