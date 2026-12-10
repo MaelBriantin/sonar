@@ -55,7 +55,7 @@ const LINK_FADE_MS = 400;
 /** Points drift this far along their ring and back, on screen, each at its own pace. */
 const FLOAT_PX = 3;
 const FLOAT_MS = { min: 7000, spread: 5000 };
-/** How long the view takes to bring a pinned star to its center. */
+/** How long the view takes to bring a pinned star to its center, zooming out if its path needs it. */
 const CENTER_MS = 600;
 /** The flare a star gives off when its service is pinned. */
 const FLARE_MS = 700;
@@ -136,8 +136,13 @@ export class SonarScene {
 	private readonly pointer = new Graphics();
 	private selected: string | null = null;
 	private flare: { name: string; at: number } | null = null;
-	/** The view gliding to center a pinned star, from where it was. */
-	private glide: { name: string; from: { x: number; y: number }; at: number } | null = null;
+	/** The view gliding to center a pinned star, from where it was, and to the zoom it ends at. */
+	private glide: {
+		name: string;
+		from: { x: number; y: number; scale: number };
+		scale: number;
+		at: number;
+	} | null = null;
 	private trace: { focus: Node; at: number; links: Trace[] } | null = null;
 	/** The time of the frame being drawn. */
 	private now = 0;
@@ -204,7 +209,13 @@ export class SonarScene {
 		if (name && name !== this.selected) {
 			const at = performance.now();
 			this.flare = { name, at };
-			this.glide = { name, from: { x: this.world.x, y: this.world.y }, at };
+			const scale = this.world.scale.x;
+			this.glide = {
+				name,
+				from: { x: this.world.x, y: this.world.y, scale },
+				scale: this.framing(name, scale),
+				at
+			};
 		}
 		this.selected = name;
 	}
@@ -432,15 +443,36 @@ export class SonarScene {
 		return traces;
 	}
 
+	/**
+	 * The zoom that shows the whole path of `name` with it in the center: `scale` itself when the
+	 * path fits, else zoomed out just enough, down to the least zoom.
+	 */
+	private framing(name: string, scale: number): number {
+		const focus = this.points.find(({ node }) => node.service.name === name)?.node;
+		if (!focus) return scale;
+		const path = new Set([focus, ...this.traceFrom(focus).map(({ to }) => to)]);
+		const { width, height } = this.app.screen;
+		let fit = scale;
+		for (const { node, size } of this.points) {
+			if (!path.has(node)) continue;
+			const dx = Math.abs((node.x ?? 0) - (focus.x ?? 0));
+			const dy = Math.abs((node.y ?? 0) - (focus.y ?? 0));
+			if (dx > 0) fit = Math.min(fit, (width / 2 - SCREEN_MARGIN - BADGE_GAP - size.width) / dx);
+			if (dy > 0) fit = Math.min(fit, (height / 2 - SCREEN_MARGIN - size.height / 2) / dy);
+		}
+		return Math.max(fit, this.fitScale * MIN_ZOOM);
+	}
+
 	/** Moves the view on towards having `node` in its center, while a glide lasts. */
 	private glideTo(node: Node | undefined) {
 		if (!this.glide || !node) return;
 		const progress = Math.min(1, (this.now - this.glide.at) / CENTER_MS);
 		const eased = 1 - (1 - progress) ** 3;
+		const { from } = this.glide;
+		const scale = from.scale + (this.glide.scale - from.scale) * eased;
+		this.world.scale.set(scale);
 		const { x, y } = this.at(node);
 		const { width, height } = this.app.screen;
-		const scale = this.world.scale.x;
-		const { from } = this.glide;
 		this.world.position.set(
 			from.x + (width / 2 - x * scale - from.x) * eased,
 			from.y + (height / 2 - y * scale - from.y) * eased
