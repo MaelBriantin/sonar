@@ -30,8 +30,8 @@ export interface Offset {
 }
 
 const MARGIN = 16;
-/** What covering things costs: another card the most, then a link of a shown service. */
-const COST = { card: 100, focusLink: 60, link: 6, point: 300 };
+/** What covering things costs: a link of the card's own service the most. */
+const COST = { focusLink: 60, link: 6, point: 300 };
 /** Places tried along each edge, corners included. */
 const STEPS = 8;
 
@@ -68,27 +68,24 @@ export function isShifted(
 }
 
 /**
- * The place, along the badge's edges, from which a card of `size` hides the least: other cards
- * first, then the links of the `shown` services, then the other links and points. Ties keep the
- * default place, then the corners.
+ * The place, along the badge's edges, from which the card of `service` hides the least: its own
+ * links first, then the other links and points. Ties keep the default place, then the corners.
  */
 export function placeCard(
 	anchor: BadgeBox,
 	size: { width: number; height: number },
 	screen: { width: number; height: number },
 	obstacles: Obstacles,
-	others: Rect[],
-	shown: string[]
+	service: string
 ): Offset {
 	let best = defaultOffset(anchor, size);
 	let lowest = Infinity;
 	for (const offset of [best, ...candidates(anchor, size)]) {
 		const rect = cardRect(anchor, offset, size, screen);
 		let cost = 0;
-		for (const other of others) cost += COST.card * overlap(rect, other);
 		for (const link of obstacles.links) {
 			const weight =
-				shown.includes(link.source) || shown.includes(link.target) ? COST.focusLink : COST.link;
+				link.source === service || link.target === service ? COST.focusLink : COST.link;
 			cost += weight * clippedLength(link, rect);
 		}
 		for (const point of obstacles.points) if (contains(rect, point)) cost += COST.point;
@@ -124,12 +121,6 @@ function candidates(anchor: BadgeBox, size: { width: number; height: number }): 
 
 function clamp(value: number, min: number, max: number) {
 	return Math.max(min, Math.min(value, max));
-}
-
-function overlap(a: Rect, b: Rect) {
-	const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
-	const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
-	return width > 0 && height > 0 ? width * height : 0;
 }
 
 function contains(rect: Rect, { x, y }: { x: number; y: number }) {

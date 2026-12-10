@@ -2,7 +2,6 @@
 	import ServiceCard from './lib/ServiceCard.svelte';
 	import ServiceDetails from './lib/ServiceDetails.svelte';
 	import Sonar from './lib/Sonar.svelte';
-	import type { Rect } from './lib/sonar/placement';
 	import type { BadgeBox } from './lib/sonar/scene';
 	import type { Stack } from './lib/types/Stack';
 
@@ -11,32 +10,18 @@
 		return response.json();
 	});
 
-	/** Hover a point this long before its card shows, so crossing a crowded area does not flicker. */
-	const HOVER_DELAY = 600;
-
+	/** The service whose card is open: a click opens it, hovering only lights up its links. */
 	let selected = $state<string | null>(null);
-	let hovered = $state<string | null>(null);
 	let anchors = $state<BadgeBox[]>([]);
-	/** Where each open card is, so the next one keeps clear of it. */
-	let cards = $state<Record<string, Rect>>({});
 	let sonar = $state<Sonar>();
 	let pointed = $state<string | null>(null);
 	/** The service whose details are open, over the whole map. */
 	let details = $state<string | null>(null);
-	let hoverTimer: ReturnType<typeof setTimeout> | undefined;
-
-	/** The pinned card stays open: a hovered point shows its own card next to it, on top. */
-	const shown = $derived([...new Set([selected, hovered])].filter((name) => name !== null));
+	const shown = $derived(selected === null ? [] : [selected]);
 
 	function select(name: string | null) {
 		selected = name;
 		pointed = null;
-	}
-
-	function hover(name: string | null) {
-		clearTimeout(hoverTimer);
-		if (name) hoverTimer = setTimeout(() => (hovered = name), HOVER_DELAY);
-		else hovered = null;
 	}
 </script>
 
@@ -50,7 +35,6 @@
 		tracked={shown}
 		{pointed}
 		onselect={select}
-		onhover={hover}
 		onanchors={(boxes) => (anchors = boxes)}
 	/>
 	<p class="status">{stack.name} · {stack.services.length} services</p>
@@ -65,13 +49,7 @@
 					{stack}
 					{service}
 					{anchor}
-					{shown}
-					others={Object.entries(cards)
-						.filter(([other]) => other !== name && shown.includes(other))
-						.map(([, rect]) => rect)}
 					obstacles={() => sonar?.obstacles() ?? { links: [], points: [] }}
-					onplace={(rect) => (cards[name] = rect)}
-					pinned={name === selected}
 					onselect={select}
 					onpoint={(point) => (pointed = point)}
 					ondetails={() => (details = name)}

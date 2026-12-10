@@ -367,8 +367,8 @@
 		padding: 0;
 		border: 1px solid var(--line);
 		border-radius: 12px;
-		background: rgb(8 12 22 / 0.72);
-		backdrop-filter: blur(16px);
+		background: rgb(8 12 22 / 0.6);
+		backdrop-filter: blur(12px);
 		box-shadow: 0 24px 80px rgb(0 0 0 / 0.6);
 		color: inherit;
 		font-size: 13px;
@@ -378,9 +378,10 @@
 		animation: open 160ms ease-out;
 	}
 
+	/* Light, so that the map shows through the dialog. */
 	dialog::backdrop {
-		background: rgb(5 7 13 / 0.45);
-		backdrop-filter: blur(6px);
+		background: rgb(5 7 13 / 0.3);
+		backdrop-filter: blur(2px);
 	}
 
 	@keyframes open {

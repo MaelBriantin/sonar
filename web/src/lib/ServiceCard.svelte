@@ -11,8 +11,7 @@
 		isShifted,
 		placeCard,
 		type Obstacles,
-		type Offset,
-		type Rect
+		type Offset
 	} from './sonar/placement';
 	import type { BadgeBox } from './sonar/scene';
 	import { dependents, isActive, routes } from './stack';
@@ -24,11 +23,7 @@
 		stack,
 		service,
 		anchor,
-		shown,
-		others,
 		obstacles,
-		onplace,
-		pinned,
 		onselect,
 		onpoint,
 		ondetails,
@@ -37,14 +32,7 @@
 		stack: Stack;
 		service: Service;
 		anchor: BadgeBox;
-		/** The services with an open card. */
-		shown: string[];
-		/** Where the other open cards are. */
-		others: Rect[];
 		obstacles: () => Obstacles;
-		onplace: (rect: Rect) => void;
-		/** Clicked rather than hovered: it stays and takes clicks. */
-		pinned: boolean;
 		onselect: (name: string) => void;
 		/** The service a chip is hovered for, to single it out on the map. */
 		onpoint: (name: string | null) => void;
@@ -74,10 +62,7 @@
 		cardRect(anchor, offset, { width: WIDTH, height }, { width: innerWidth, height: innerHeight })
 	);
 
-	/**
-	 * Opens where it hides the least of the map and of the other cards. The other cards
-	 * are read, not followed: they move when this one does, which would place it again, and so on.
-	 */
+	/** Opens where it hides the least of the map. */
 	function place(cardHeight: number) {
 		const best = untrack(() =>
 			placeCard(
@@ -85,16 +70,11 @@
 				{ width: WIDTH, height: cardHeight },
 				{ width: innerWidth, height: innerHeight },
 				obstacles(),
-				others,
-				shown
+				service.name
 			)
 		);
 		if (best.dx !== offset.dx || best.dy !== offset.dy) offset = best;
 	}
-
-	$effect(() => {
-		onplace(rect);
-	});
 
 	// Zooming or panning can push the card off its badge: it then looks for a better place.
 	$effect(() => {
@@ -155,12 +135,11 @@
 <svelte:window
 	bind:innerWidth
 	bind:innerHeight
-	onkeydown={(e) => pinned && e.key === 'Escape' && onclose()}
+	onkeydown={(e) => e.key === 'Escape' && onclose()}
 />
 
 <article
 	class="card"
-	class:pinned
 	style:left="{rect.x}px"
 	style:top="{rect.y}px"
 	transition:unfold|global={anchor}
@@ -170,12 +149,8 @@
 			<span class="dot" class:off={!active}></span>
 			{#if icon}<TechIcon {icon} size={15} />{/if}
 			<h2>{service.name}</h2>
-			{#if pinned}
-				<button class="details" onclick={ondetails}>details</button>
-				<button class="close" onclick={onclose} aria-label="Close">×</button>
-			{:else}
-				<span class="hint">click to pin</span>
-			{/if}
+			<button class="details" onclick={ondetails}>details</button>
+			<button class="close" onclick={onclose} aria-label="Close">×</button>
 		</header>
 
 		<!-- An enabled service says so by the color of its dot alone. -->
@@ -264,23 +239,17 @@
 		position: fixed;
 		overflow: hidden;
 		background: rgb(8 12 22 / 0.82);
-		border: 1px solid var(--line);
+		border: 1px solid rgb(125 211 252 / 0.3);
 		border-radius: 10px;
 		box-shadow: 0 12px 40px rgb(0 0 0 / 0.55);
 		backdrop-filter: blur(8px);
 		font-size: 13px;
-		pointer-events: none;
 	}
 
 	.content {
 		box-sizing: border-box;
 		padding: 14px 16px 12px;
 		opacity: clamp(0, calc((var(--reveal, 1) - 0.6) * 2.5), 1);
-	}
-
-	.card.pinned {
-		border-color: rgb(125 211 252 / 0.3);
-		pointer-events: auto;
 	}
 
 	header {
@@ -421,12 +390,6 @@
 	}
 
 	.muted {
-		color: var(--muted);
-	}
-
-	.hint {
-		flex-shrink: 0;
-		font-size: 12px;
 		color: var(--muted);
 	}
 

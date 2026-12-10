@@ -88,7 +88,6 @@ export interface BadgeBox {
 
 export interface SceneOptions {
 	onSelect: (name: string | null) => void;
-	onHover: (name: string | null) => void;
 	/** Where the badges of the tracked services are on screen, each time one moves. */
 	onAnchors: (boxes: BadgeBox[]) => void;
 }
@@ -249,12 +248,15 @@ export class SonarScene {
 		const icon = this.iconSprite(node.service.tech);
 		if (icon) {
 			icon.alpha = label.alpha;
-			// Names are mostly lowercase, whose middle sits below the middle of the line.
-			const { ascent } = CanvasTextMetrics.measureText(name, LABEL_STYLE).fontProperties;
-			const middle = BADGE_PADDING.y + ascent - X_MIDDLE * LABEL_STYLE.fontSize;
-			icon.position.set(BADGE_PADDING.x, middle - ICON_SIZE / 2);
+			icon.position.set(BADGE_PADDING.x, (height - ICON_SIZE) / 2);
 		}
-		label.position.set(BADGE_PADDING.x + (icon ? ICON_SIZE + ICON_GAP : 0), BADGE_PADDING.y);
+		// Names are mostly lowercase, whose middle sits below the middle of their line: that middle
+		// goes in the middle of the badge, in line with the icon.
+		const { ascent } = CanvasTextMetrics.measureText(name, LABEL_STYLE).fontProperties;
+		label.position.set(
+			BADGE_PADDING.x + (icon ? ICON_SIZE + ICON_GAP : 0),
+			height / 2 - (ascent - X_MIDDLE * LABEL_STYLE.fontSize)
+		);
 		const frame = new Graphics()
 			.roundRect(0, 0, width, height, height / 2)
 			.fill({ color: BADGE, alpha: node.active ? 0.85 : 0 })
@@ -315,7 +317,6 @@ export class SonarScene {
 
 	private hover(name: string | null) {
 		this.hovered = name;
-		this.options.onHover(name);
 	}
 
 	private startDrag(event: FederatedPointerEvent) {

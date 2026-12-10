@@ -10,7 +10,6 @@
 		tracked,
 		pointed,
 		onselect,
-		onhover,
 		onanchors
 	}: {
 		stack: Stack;
@@ -18,7 +17,6 @@
 		tracked: string[];
 		pointed: string | null;
 		onselect: (name: string | null) => void;
-		onhover: (name: string | null) => void;
 		onanchors: (boxes: BadgeBox[]) => void;
 	} = $props();
 
@@ -34,7 +32,6 @@
 		let unmounted = false;
 		SonarScene.create(host, {
 			onSelect: (name) => onselect(name),
-			onHover: (name) => onhover(name),
 			onAnchors: (boxes) => onanchors(boxes)
 		}).then((created) => {
 			if (unmounted) created.destroy();
