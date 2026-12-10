@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ServiceCard from './lib/ServiceCard.svelte';
+	import ServiceDetails from './lib/ServiceDetails.svelte';
 	import Sonar from './lib/Sonar.svelte';
 	import type { BadgeBox } from './lib/sonar/scene';
 	import type { Stack } from './lib/types/Stack';
@@ -16,6 +17,8 @@
 	let hovered = $state<string | null>(null);
 	let anchor = $state<BadgeBox | null>(null);
 	let pointed = $state<string | null>(null);
+	/** The service whose details are open, over the whole map. */
+	let details = $state<string | null>(null);
 	let hoverTimer: ReturnType<typeof setTimeout> | undefined;
 
 	/** A hovered point shows its card over the pinned one, which comes back once the pointer leaves. */
@@ -47,8 +50,9 @@
 	/>
 	<p class="status">{stack.name} · {stack.services.length} services</p>
 	{@const service = stack.services.find((s) => s.name === shown)}
-	<!-- The badge of a newly shown service is only known from the next frame on. -->
-	{#if service && anchor?.name === service.name}
+	<!-- The badge of a newly shown service is only known from the next frame on. The details take
+	     the place of the card while they are open. -->
+	{#if service && anchor?.name === service.name && !details}
 		{#key service.name}
 			<ServiceCard
 				{stack}
@@ -57,9 +61,14 @@
 				pinned={service.name === selected}
 				onselect={select}
 				onpoint={(name) => (pointed = name)}
+				ondetails={() => (details = service.name)}
 				onclose={() => select(null)}
 			/>
 		{/key}
+	{/if}
+	{@const opened = stack.services.find((s) => s.name === details)}
+	{#if opened}
+		<ServiceDetails service={opened} onclose={() => (details = null)} />
 	{/if}
 {:catch error}
 	<p class="status error">{error.message}</p>

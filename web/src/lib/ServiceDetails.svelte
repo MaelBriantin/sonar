@@ -1,0 +1,485 @@
+<script lang="ts">
+	import Eye from '@lucide/svelte/icons/eye';
+	import EyeOff from '@lucide/svelte/icons/eye-off';
+	import { onMount } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
+	import { serviceDetail } from './api';
+	import { entryId, fileKind, isOverridden } from './origins';
+	import { isActive } from './stack';
+	import type { Entry } from './types/Entry';
+	import type { Origin } from './types/Origin';
+	import type { Service } from './types/Service';
+	import type { Variable } from './types/Variable';
+
+	let { service, onclose }: { service: Service; onclose: () => void } = $props();
+
+	type Tab = 'overridden' | 'environment' | 'configuration';
+
+	const MASK = '••••••••';
+
+	let dialog: HTMLDialogElement;
+	/** Picked by the user; until then, the first tab with something in it. */
+	let picked = $state<Tab | null>(null);
+	let query = $state('');
+	const revealed = new SvelteSet<string>();
+
+	const detail = $derived(serviceDetail(service.name));
+
+	onMount(() => dialog.showModal());
+
+	function hidden(entry: Entry): boolean {
+		return entry.secret && !revealed.has(entryId(entry));
+	}
+
+	function toggle(entry: Entry) {
+		const id = entryId(entry);
+		if (revealed.has(id)) revealed.delete(id);
+		else revealed.add(id);
+	}
+
+	function label(entry: Entry): string {
+		return entry.key === null ? entry.section : `${entry.section} · ${entry.key}`;
+	}
+
+	function last(entry: Entry): Origin | undefined {
+		return entry.origins.at(-1);
+	}
+
+	function groupBy<T>(items: T[], key: (item: T) => string): [string, T[]][] {
+		const groups = new Map<string, T[]>();
+		for (const item of items) groups.set(key(item), [...(groups.get(key(item)) ?? []), item]);
+		return [...groups];
+	}
+
+	/** On the name, and on the value unless it is a hidden secret: searching must not reveal it. */
+	function matches(entry: Entry, query: string): boolean {
+		const words = query.trim().toLowerCase();
+		if (!words) return true;
+		const value = hidden(entry) ? '' : (entry.value ?? '');
+		return `${entry.key ?? ''} ${value}`.toLowerCase().includes(words);
+	}
+
+	/** Clicks on the backdrop land on the dialog itself, its content covering the rest. */
+	function clickOutside(event: MouseEvent) {
+		if (event.target === dialog) dialog.close();
+	}
+</script>
+
+{#snippet file(path: string, line: number | null = null, via: number | null = null)}
+	<span class="file {fileKind(path)}">
+		{path}{#if line !== null}:{line}{/if}{#if via !== null}<span class="via">via :{via}</span>{/if}
+	</span>
+{/snippet}
+
+{#snippet value(entry: Entry)}
+	{#if entry.value === null}
+		<span class="muted">removed</span>
+	{:else if hidden(entry)}
+		<span class="masked">{MASK}</span>
+	{:else}
+		<span class="value">{entry.value}</span>
+	{/if}
+	{#if entry.secret}
+		<button
+			class="reveal"
+			onclick={() => toggle(entry)}
+			aria-label={hidden(entry) ? 'Show' : 'Hide'}
+			title={hidden(entry) ? 'Show' : 'Hide'}
+		>
+			{#if hidden(entry)}<Eye size={13} />{:else}<EyeOff size={13} />{/if}
+		</button>
+	{/if}
+{/snippet}
+
+{#snippet setting(entry: Entry, name: string)}
+	{@const origin = last(entry)}
+	<div class="row">
+		<span class="key">{name}</span>
+		<div>
+			<!-- An env_file or a dependency says it all through its key. -->
+			{#if entry.key === null || entry.value !== null}{@render value(entry)}{/if}
+			{@render variables(origin?.variables ?? [])}
+		</div>
+		{#if origin}{@render file(origin.file, origin.line, origin.via_line)}{/if}
+	</div>
+{/snippet}
+
+{#snippet variables(list: Variable[])}
+	{#if list.length > 0}
+		<ul class="variables">
+			{#each list as variable (variable.name)}
+				<li>
+					<span class="muted">${variable.name} ←</span>
+					{#if variable.source.kind === 'file'}
+						{@render file(variable.source.file, variable.source.line)}
+					{:else if variable.source.kind === 'unset'}
+						<span class="warning">unset</span>
+					{:else}
+						<span class="muted">{variable.source.kind}</span>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	{/if}
+{/snippet}
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<!-- The keyboard closes it through Escape, which the dialog handles itself. -->
+<dialog bind:this={dialog} {onclose} onclick={clickOutside} aria-label="{service.name} details">
+	<div class="panel">
+		<header>
+			<span class="dot" class:off={!isActive(service)}></span>
+			<h2>{service.name}</h2>
+			<span class="muted">
+				{#if service.profiles.length > 0}
+					profile {service.profiles.join(', ')}
+				{:else if service.replicas === 0}
+					disabled
+				{:else}
+					enabled
+				{/if}
+			</span>
+			<span class="muted image">
+				{#if service.image}image {service.image}{:else if service.build}build {service.build}{/if}
+			</span>
+			<button class="close" onclick={() => dialog.close()} aria-label="Close">×</button>
+		</header>
+
+		{#await detail}
+			<p class="muted body">reading files…</p>
+		{:then detail}
+			{@const overridden = detail.entries.filter(isOverridden)}
+			{@const environment = detail.entries.filter((entry) => entry.section === 'environment')}
+			{@const configuration = detail.entries.filter((entry) => entry.section !== 'environment')}
+			{@const tab =
+				picked ??
+				(overridden.length > 0
+					? 'overridden'
+					: environment.length > 0
+						? 'environment'
+						: 'configuration')}
+			{@const whole = configuration.filter((entry) => entry.key === null)}
+			{@const keyed = configuration.filter((entry) => entry.key !== null)}
+
+			<nav>
+				{#each [['overridden', overridden], ['environment', environment], ['configuration', configuration]] as const as [name, entries] (name)}
+					<button class:current={tab === name} onclick={() => (picked = name)}>
+						{name} <span class="muted">{entries.length}</span>
+					</button>
+				{/each}
+				{#if tab === 'environment'}
+					<input class="search" type="search" placeholder="search" bind:value={query} />
+				{/if}
+			</nav>
+
+			<div class="body">
+				{#if tab === 'overridden'}
+					{#each overridden as entry (entryId(entry))}
+						{@const final = entry.origins.length - 1}
+						<section class="entry">
+							<div class="row">
+								<span class="key">{label(entry)}</span>
+								<span>{@render value(entry)}</span>
+							</div>
+							<ol class="history">
+								{#each entry.origins as origin, i (i)}
+									<li class:past={i < final}>
+										{@render file(origin.file, origin.line, origin.via_line)}
+										{#if origin.reset}<span class="tag">!reset</span>{/if}
+										<span class="raw">{hidden(entry) ? MASK : (origin.raw ?? '')}</span>
+									</li>
+								{/each}
+							</ol>
+						</section>
+					{:else}
+						<p class="muted">Every value comes from a single place.</p>
+					{/each}
+				{:else if tab === 'environment'}
+					{@const found = environment.filter((entry) => matches(entry, query))}
+					{#each groupBy(found, (entry) => last(entry)?.file ?? '') as [path, entries] (path)}
+						<h3>{@render file(path)} <span class="muted">{entries.length}</span></h3>
+						{#each entries as entry (entryId(entry))}
+							<div class="row">
+								<span class="key">{entry.key}</span>
+								<div>
+									{@render value(entry)}
+									{@render variables(last(entry)?.variables ?? [])}
+								</div>
+								<span class="muted line">
+									:{last(entry)?.line}
+									{#if entry.origins.length > 1}<span title="overridden">↺</span>{/if}
+								</span>
+							</div>
+						{/each}
+					{:else}
+						<p class="muted">No variable{query ? ` matching “${query}”` : ''}.</p>
+					{/each}
+				{:else}
+					{#each whole as entry (entryId(entry))}
+						{@render setting(entry, entry.section)}
+					{/each}
+					{#each groupBy(keyed, (entry) => entry.section) as [section, entries] (section)}
+						<h3>{section}</h3>
+						{#each entries as entry (entryId(entry))}
+							{@render setting(entry, entry.key ?? '')}
+						{/each}
+					{/each}
+				{/if}
+			</div>
+		{:catch error}
+			<p class="warning body">{error.message}</p>
+		{/await}
+	</div>
+</dialog>
+
+<style>
+	dialog {
+		--compose: #7dd3fc;
+		--override: #fbbf24;
+		--include: #c4b5fd;
+		--env: #86efac;
+
+		width: min(880px, calc(100vw - 64px));
+		/* One size whatever the service or the tab: the content scrolls inside. */
+		height: min(640px, 80vh);
+		padding: 0;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: rgb(8 12 22 / 0.94);
+		box-shadow: 0 24px 80px rgb(0 0 0 / 0.6);
+		color: inherit;
+		font-size: 12px;
+	}
+
+	dialog[open] {
+		animation: open 160ms ease-out;
+	}
+
+	dialog::backdrop {
+		background: rgb(5 7 13 / 0.45);
+		backdrop-filter: blur(6px);
+	}
+
+	@keyframes open {
+		from {
+			opacity: 0;
+			transform: translateY(8px) scale(0.98);
+		}
+	}
+
+	.panel {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+	}
+
+	header {
+		display: flex;
+		align-items: baseline;
+		gap: 10px;
+		padding: 16px 20px 12px;
+	}
+
+	.dot {
+		align-self: center;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--accent);
+		box-shadow: 0 0 8px var(--accent);
+	}
+
+	.dot.off {
+		background: var(--muted);
+		box-shadow: none;
+	}
+
+	h2 {
+		margin: 0;
+		font-size: 15px;
+		color: var(--accent);
+	}
+
+	.image {
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.close {
+		font-size: 18px;
+		line-height: 1;
+		color: var(--muted);
+	}
+
+	.close:hover {
+		color: inherit;
+	}
+
+	nav {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		padding: 0 20px;
+		border-bottom: 1px solid rgb(255 255 255 / 0.06);
+	}
+
+	nav button {
+		padding: 8px 10px;
+		border-bottom: 2px solid transparent;
+		color: var(--muted);
+	}
+
+	nav button.current {
+		border-color: var(--accent);
+		color: inherit;
+	}
+
+	.search {
+		margin-left: auto;
+		width: 200px;
+		padding: 4px 8px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+	}
+
+	.body {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding: 12px 20px 20px;
+	}
+
+	h3 {
+		margin: 16px 0 6px;
+		font-size: 11px;
+		font-weight: 400;
+	}
+
+	h3:first-child {
+		margin-top: 4px;
+	}
+
+	.row {
+		display: grid;
+		grid-template-columns: minmax(140px, 30%) 1fr auto;
+		gap: 12px;
+		padding: 4px 0;
+		border-bottom: 1px solid rgb(255 255 255 / 0.03);
+	}
+
+	.entry .row {
+		grid-template-columns: minmax(140px, 30%) 1fr;
+		border: 0;
+	}
+
+	.entry {
+		padding: 8px 0;
+		border-bottom: 1px solid rgb(255 255 255 / 0.05);
+	}
+
+	.key {
+		color: #c8d3e6;
+		overflow-wrap: anywhere;
+	}
+
+	.value,
+	.raw {
+		overflow-wrap: anywhere;
+	}
+
+	.masked {
+		letter-spacing: 0.1em;
+		color: var(--muted);
+	}
+
+	.reveal {
+		margin-left: 8px;
+		vertical-align: -2px;
+		color: var(--muted);
+	}
+
+	.reveal:hover {
+		color: var(--accent);
+	}
+
+	.history {
+		margin: 6px 0 0;
+		padding-left: calc(min(140px, 30%) + 12px);
+		list-style: none;
+	}
+
+	.history li {
+		display: flex;
+		gap: 10px;
+		padding: 2px 0;
+	}
+
+	.history li.past .raw {
+		color: var(--muted);
+		text-decoration: line-through;
+	}
+
+	.tag {
+		color: var(--danger);
+	}
+
+	.variables {
+		margin: 2px 0 0;
+		padding: 0;
+		list-style: none;
+		font-size: 11px;
+	}
+
+	.line {
+		white-space: nowrap;
+	}
+
+	.file {
+		white-space: nowrap;
+	}
+
+	.via {
+		margin-left: 6px;
+		color: var(--muted);
+	}
+
+	.file::before {
+		content: '';
+		display: inline-block;
+		width: 6px;
+		height: 6px;
+		margin-right: 6px;
+		border-radius: 50%;
+		background: currentcolor;
+		vertical-align: 1px;
+	}
+
+	.file.compose {
+		color: var(--compose);
+	}
+
+	.file.override {
+		color: var(--override);
+	}
+
+	.file.include {
+		color: var(--include);
+	}
+
+	.file.env {
+		color: var(--env);
+	}
+
+	.muted {
+		color: var(--muted);
+	}
+
+	.warning {
+		color: var(--danger);
+	}
+</style>

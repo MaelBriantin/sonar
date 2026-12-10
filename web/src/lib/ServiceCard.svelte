@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { cubicOut } from 'svelte/easing';
 	import { serviceDetail } from './api';
+	import { isOverridden } from './origins';
 	import type { BadgeBox } from './sonar/scene';
 	import { dependents, isActive, routes } from './stack';
 	import type { Service } from './types/Service';
@@ -14,6 +15,7 @@
 		pinned,
 		onselect,
 		onpoint,
+		ondetails,
 		onclose
 	}: {
 		stack: Stack;
@@ -24,6 +26,7 @@
 		onselect: (name: string) => void;
 		/** The service a chip is hovered for, to single it out on the map. */
 		onpoint: (name: string | null) => void;
+		ondetails: () => void;
 		onclose: () => void;
 	} = $props();
 
@@ -81,9 +84,7 @@
 	}
 
 	function summary(detail: ServiceDetail) {
-		const overridden = detail.entries.filter(
-			(entry) => entry.origins.length > 1 || entry.origins.some((origin) => origin.reset)
-		).length;
+		const overridden = detail.entries.filter(isOverridden).length;
 		const variables = detail.entries.filter((entry) => entry.section === 'environment').length;
 		const unset = new Set(
 			detail.entries.flatMap((entry) =>
@@ -114,6 +115,7 @@
 			<span class="dot" class:off={!active}></span>
 			<h2>{service.name}</h2>
 			{#if pinned}
+				<button class="details" onclick={ondetails}>details</button>
 				<button class="close" onclick={onclose} aria-label="Close">×</button>
 			{:else}
 				<span class="hint">click to pin</span>
@@ -251,6 +253,18 @@
 		font-size: 14px;
 		color: var(--accent);
 		overflow-wrap: anywhere;
+	}
+
+	.details {
+		padding: 1px 8px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		font-size: 11px;
+		color: var(--accent);
+	}
+
+	.details:hover {
+		border-color: var(--accent);
 	}
 
 	.close {

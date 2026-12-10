@@ -24,6 +24,7 @@
 	},
 	"dependencies": {
 		"@fontsource/jetbrains-mono": "^5.3.1",
+		"@lucide/svelte": "^1.89.0",
 		"d3-force": "^3.0.1",
 		"pixi.js": "^8.23.0"
 	}
