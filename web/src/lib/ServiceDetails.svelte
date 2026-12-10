@@ -1,9 +1,11 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Eye from '@lucide/svelte/icons/eye';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import { onMount } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { serviceDetail } from './api';
 	import { entryId, fileKind, isOverridden } from './origins';
@@ -28,6 +30,9 @@
 	let picked = $state<Tab | null>(null);
 	let query = $state('');
 	const revealed = new SvelteSet<string>();
+	/** Rows cut short by an ellipsis, and the ones unfolded to show them in full. */
+	const clipped = new SvelteSet<string>();
+	const unfolded = new SvelteSet<string>();
 	let copied = $state<string | null>(null);
 	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -44,6 +49,35 @@
 		const id = entryId(entry);
 		if (revealed.has(id)) revealed.delete(id);
 		else revealed.add(id);
+	}
+
+	function fold(entry: Entry) {
+		const id = entryId(entry);
+		if (unfolded.has(id)) unfolded.delete(id);
+		else unfolded.add(id);
+	}
+
+	/**
+	 * Tells whether the row of `entry` is cut short, again whenever it resizes. Revealing a secret
+	 * changes its text but not its size: `shown` makes the row measure itself again then.
+	 */
+	function clip(entry: Entry, shown: boolean): Attachment<HTMLElement> {
+		return (row) => {
+			const id = entryId(entry);
+			const measure = () => {
+				// An unfolded row overflows nothing, yet stays foldable.
+				if (unfolded.has(id)) return;
+				const cut = [...row.querySelectorAll<HTMLElement>('.clip')].some(
+					(cell) => cell.scrollWidth > cell.clientWidth
+				);
+				if (cut) clipped.add(id);
+				else clipped.delete(id);
+			};
+			void shown;
+			const observer = new ResizeObserver(measure);
+			observer.observe(row);
+			return () => observer.disconnect();
+		};
 	}
 
 	/** Copies the value itself, a hidden secret included: copying is asking for it. */
@@ -103,12 +137,13 @@
 {#snippet actions(entry: Entry)}
 	<span class="actions">
 		{#if entry.value !== null}
-			<button onclick={() => copy(entry)} aria-label="Copy" title="Copy">
+			<button class="copy" onclick={() => copy(entry)} aria-label="Copy" title="Copy">
 				{#if copied === entryId(entry)}<Check size={15} />{:else}<Copy size={15} />{/if}
 			</button>
 		{/if}
 		{#if entry.secret}
 			<button
+				class="reveal"
 				onclick={() => toggle(entry)}
 				aria-label={hidden(entry) ? 'Show' : 'Hide'}
 				title={hidden(entry) ? 'Show' : 'Hide'}
@@ -116,14 +151,27 @@
 				{#if hidden(entry)}<Eye size={15} />{:else}<EyeOff size={15} />{/if}
 			</button>
 		{/if}
+		{#if clipped.has(entryId(entry)) || unfolded.has(entryId(entry))}
+			{@const open = unfolded.has(entryId(entry))}
+			<button
+				class="fold"
+				class:open
+				onclick={() => fold(entry)}
+				aria-expanded={open}
+				aria-label={open ? 'Fold' : 'Unfold'}
+				title={open ? 'Fold' : 'Unfold'}
+			>
+				<ChevronDown size={15} />
+			</button>
+		{/if}
 	</span>
 {/snippet}
 
 {#snippet setting(entry: Entry, name: string)}
 	{@const origin = last(entry)}
-	<div class="row">
-		<span class="key">{name}</span>
-		<div>
+	<div class="row" class:open={unfolded.has(entryId(entry))} {@attach clip(entry, !hidden(entry))}>
+		<span class="key clip">{name}</span>
+		<div class="clip">
 			<!-- An env_file or a dependency says it all through its key. -->
 			{#if entry.key === null || entry.value !== null}{@render value(entry)}{/if}
 			{@render variables(origin?.variables ?? [])}
@@ -204,9 +252,13 @@
 					{#each overridden as entry (entryId(entry))}
 						{@const final = entry.origins.length - 1}
 						<section class="entry">
-							<div class="row">
-								<span class="key">{label(entry)}</span>
-								<span>{@render value(entry)}</span>
+							<div
+								class="row"
+								class:open={unfolded.has(entryId(entry))}
+								{@attach clip(entry, !hidden(entry))}
+							>
+								<span class="key clip">{label(entry)}</span>
+								<div class="clip">{@render value(entry)}</div>
 								{@render actions(entry)}
 							</div>
 							<ol class="history">
@@ -227,9 +279,13 @@
 					{#each groupBy(found, (entry) => last(entry)?.file ?? '') as [path, entries] (path)}
 						<h3>{@render file(path)} <span class="muted">{entries.length}</span></h3>
 						{#each entries as entry (entryId(entry))}
-							<div class="row">
-								<span class="key">{entry.key}</span>
-								<div>
+							<div
+								class="row"
+								class:open={unfolded.has(entryId(entry))}
+								{@attach clip(entry, !hidden(entry))}
+							>
+								<span class="key clip">{entry.key}</span>
+								<div class="clip">
 									{@render value(entry)}
 									{@render variables(last(entry)?.variables ?? [])}
 								</div>
@@ -436,15 +492,36 @@
 	}
 
 	/* Same place on every row, whatever the value: copy, then show or hide a secret. */
+
+	/* Each action keeps its own slot, so an icon stays in place whether the others show or not. */
 	.actions {
-		display: flex;
+		display: grid;
+		grid-template-columns: repeat(3, 15px);
 		gap: 6px;
-		align-items: flex-start;
+		align-items: start;
 		padding-top: 1px;
 	}
-
+	.copy {
+		grid-column: 1;
+	}
+	.reveal {
+		grid-column: 2;
+	}
+	.fold {
+		grid-column: 3;
+		transition: transform 120ms;
+	}
+	.fold.open {
+		transform: rotate(180deg);
+	}
 	.actions button {
 		color: var(--muted);
+	}
+	/* One line per row until unfolded. */
+	.row:not(.open) .clip {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	.actions button:hover {
