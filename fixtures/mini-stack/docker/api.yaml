@@ -4,6 +4,10 @@ services:
       context: ./api
     env_file:
       - envs/api.env
+      - path: envs/api.local.env
+        required: false
+    environment:
+      - APP_NAME=mini
     depends_on:
       mysql:
         condition: service_healthy
@@ -14,11 +18,10 @@ services:
       - "traefik.http.routers.api.rule=Host(`${APP_HOST}`)"
 
   worker:
-    build:
-      context: ./api
+    extends:
+      service: api
     profiles:
       - workers
-    env_file:
-      - envs/api.env
-    depends_on:
-      - api
+    labels: !reset []
+    environment:
+      APP_NAME: mini-worker

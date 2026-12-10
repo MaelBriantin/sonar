@@ -53,3 +53,62 @@ pub struct Mount {
     pub source: Option<String>,
     pub target: String,
 }
+
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct ServiceDetail {
+    pub name: String,
+    pub entries: Vec<Entry>,
+}
+
+/// One value of a service and the definitions it comes from.
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct Entry {
+    /// `image`, `build`… or the section holding `key`: `environment`, `labels`, `depends_on`,
+    /// `networks`, `volumes`, `env_file`.
+    pub section: String,
+    pub key: Option<String>,
+    /// As Docker Compose resolves it; `None` once reset or not part of the resolved service.
+    pub value: Option<String>,
+    pub secret: bool,
+    /// By increasing priority: the last one gives the value.
+    pub origins: Vec<Origin>,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct Origin {
+    /// Relative to the stack folder.
+    pub file: String,
+    pub line: u32,
+    /// Line of the alias or merge key that brought this definition in, when it comes from an anchor.
+    pub via_line: Option<u32>,
+    /// The value as written, before interpolation.
+    pub raw: Option<String>,
+    /// `!reset`: drops what earlier files defined.
+    pub reset: bool,
+    pub variables: Vec<Variable>,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct Variable {
+    pub name: String,
+    pub source: VariableSource,
+}
+
+#[derive(Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum VariableSource {
+    /// The environment sonar runs in, which wins over every file.
+    Shell,
+    File {
+        file: String,
+        line: u32,
+    },
+    /// The default written in `${VAR:-default}`.
+    Default,
+    Unset,
+}

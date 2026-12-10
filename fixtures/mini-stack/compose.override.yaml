@@ -1,7 +1,16 @@
+x-disable-definition: &disable
+  deploy:
+    replicas: 0
+
+x-common: &common
+  restart: unless-stopped
+
 services:
+  front: *disable
+
+  redis:
+    <<: *common
+
   api:
     environment:
       APP_DEBUG: "true"
-  front:
-    deploy:
-      replicas: 0
