@@ -38,26 +38,25 @@
 		onanchors={(boxes) => (anchors = boxes)}
 	/>
 	<p class="status">{stack.name} · {stack.services.length} services</p>
-	<!-- The badge of a newly shown service is only known from the next frame on. The details take
-	     the place of the cards while they are open. -->
-	{#if !details}
-		{#each shown as name (name)}
-			{@const service = stack.services.find((s) => s.name === name)}
-			{@const anchor = anchors.find((box) => box.name === name)}
-			{#if service && anchor}
-				<ServiceCard
-					{stack}
-					{service}
-					{anchor}
-					obstacles={() => sonar?.obstacles() ?? { links: [], points: [] }}
-					onselect={select}
-					onpoint={(point) => (pointed = point)}
-					ondetails={() => (details = name)}
-					onclose={() => select(null)}
-				/>
-			{/if}
-		{/each}
-	{/if}
+	<!-- The badge of a newly shown service is only known from the next frame on. The details hide
+	     the card while they are open. -->
+	{#each shown as name (name)}
+		{@const service = stack.services.find((s) => s.name === name)}
+		{@const anchor = anchors.find((box) => box.name === name)}
+		{#if service && anchor}
+			<ServiceCard
+				{stack}
+				{service}
+				{anchor}
+				obstacles={() => sonar?.obstacles() ?? { links: [], points: [] }}
+				onselect={select}
+				onpoint={(point) => (pointed = point)}
+				ondetails={() => (details = name)}
+				onclose={() => select(null)}
+				hidden={details !== null}
+			/>
+		{/if}
+	{/each}
 	{@const opened = stack.services.find((s) => s.name === details)}
 	{#if opened}
 		<ServiceDetails service={opened} onclose={() => (details = null)} />

@@ -27,7 +27,8 @@
 		onselect,
 		onpoint,
 		ondetails,
-		onclose
+		onclose,
+		hidden
 	}: {
 		stack: Stack;
 		service: Service;
@@ -38,6 +39,8 @@
 		onpoint: (name: string | null) => void;
 		ondetails: () => void;
 		onclose: () => void;
+		/** Out of sight behind the details, yet kept: showing it again replays no unfolding. */
+		hidden: boolean;
 	} = $props();
 
 	const WIDTH = 340;
@@ -135,11 +138,12 @@
 <svelte:window
 	bind:innerWidth
 	bind:innerHeight
-	onkeydown={(e) => e.key === 'Escape' && onclose()}
+	onkeydown={(e) => e.key === 'Escape' && !hidden && onclose()}
 />
 
 <article
 	class="card"
+	style:visibility={hidden ? 'hidden' : null}
 	style:left="{rect.x}px"
 	style:top="{rect.y}px"
 	transition:unfold|global={anchor}
