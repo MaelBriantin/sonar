@@ -68,31 +68,19 @@ const TWINKLE_DEPTH = 0.25;
  * Past `max` dependents it grows no more.
  */
 const STAR_GROWTH = { perDependent: 0.25, max: 9 };
-/** How long a lit link takes to draw itself; the links one step further start after it. */
+/** How long a lit link takes to draw itself. */
 const TRACE_MS = 250;
-/** Each link down the path is this much fainter than the one before, down to a floor. */
-const TRACE_FADE = 0.85;
-const TRACE_FLOOR = 0.4;
-/** On screen, the width of the links of the pinned service itself, then of the rest of its path. */
-const TRACE_WIDTH = { near: 2, far: 1 };
-/** Hovering a point of the path singles out the route to it: the rest of the path fades this far. */
-const ROUTE_ASIDE = 0.12;
-/**
- * A link of the path fades from where it starts to where it leads, down to this share of its
- * brightness, so that it shows which way it goes. Drawn in pieces: one stroke has one color.
- */
-const TRACE_END = 0.3;
-const TRACE_PIECES = 8;
-/** How long a point the path reaches glows. */
+/** The links of the pinned service, as bright and as wide on screen as this. */
+const TRACE = { alpha: 0.7, width: 2 };
+/** How long a neighbor glows as its link reaches it. */
 const ARRIVAL_MS = 350;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 6;
 
-/** A link of the path lit from the focused service, `level` steps away from it. */
+/** A link of the pinned service, from it to the service at its other end. */
 interface Trace {
 	from: Node;
 	to: Node;
-	level: number;
 }
 
 interface Point {
@@ -436,36 +424,18 @@ export class SonarScene {
 		return { x: x - (y / radius) * drift, y: y + (x / radius) * drift };
 	}
 
-	/**
-	 * The path from `focus`: down to what it depends on and on to what those depend on, up to what
-	 * depends on it and on to what depends on those. Each point is reached once, by its shortest way.
-	 */
+	/** The links of `focus`, from it to its neighbors: further on, the map turns into a tangle. */
 	private traceFrom(focus: Node): Trace[] {
-		const links = this.layout?.links ?? [];
-		const traces: Trace[] = [];
-		const reached = new Set<Node>([focus]);
-		for (const down of [true, false]) {
-			let current = [focus];
-			for (let level = 1; current.length > 0; level++) {
-				const next: Node[] = [];
-				for (const from of current) {
-					for (const { source, target } of links) {
-						const [near, far] = down ? [source, target] : [target, source];
-						if (near !== from || reached.has(far)) continue;
-						reached.add(far);
-						next.push(far);
-						traces.push({ from, to: far, level });
-					}
-				}
-				current = next;
-			}
-		}
-		return traces;
+		return (this.layout?.links ?? []).flatMap(({ source, target }) => {
+			if (source === focus) return [{ from: focus, to: target }];
+			if (target === focus) return [{ from: focus, to: source }];
+			return [];
+		});
 	}
 
 	/**
-	 * The zoom that shows the whole path of `name` with it in the center: `scale` itself when the
-	 * path fits, else zoomed out just enough, down to the least zoom.
+	 * The zoom that shows `name` and all its neighbors with it in the center: `scale` itself when
+	 * they fit, else zoomed out just enough, down to the least zoom.
 	 */
 	private framing(name: string, scale: number): number {
 		const focus = this.points.find(({ node }) => node.service.name === name)?.node;
@@ -508,20 +478,9 @@ export class SonarScene {
 		return 1 - (TWINKLE_DEPTH * (1 + Math.sin(2 * Math.PI * (this.now / period + phase)))) / 2;
 	}
 
-	/** The links of the lit path from the pinned service to `node`, if the path goes through it. */
-	private routeTo(node: Node | undefined): Set<Trace> | null {
-		const links = this.trace?.links ?? [];
-		const toward = new Map(links.map((link) => [link.to, link]));
-		let link = node && toward.get(node);
-		if (!link) return null;
-		const route = new Set<Trace>();
-		for (; link; link = toward.get(link.from)) route.add(link);
-		return route;
-	}
-
 	/**
-	 * When each link of a new path starts drawing: the links the path on screen already shows stay
-	 * as they are, and the others draw out from them, one step after another.
+	 * When each link of the newly pinned service starts drawing: the links on screen already stay as
+	 * they are, as when moving on to a neighbor, and the others draw out now.
 	 */
 	private schedule(links: Trace[]): (Trace & { start: number })[] {
 		const key = (a: Node, b: Node) => [a.service.name, b.service.name].sort().join(' ');
@@ -530,17 +489,10 @@ export class SonarScene {
 				.filter(({ start }) => this.now - start >= TRACE_MS)
 				.map(({ from, to }) => key(from, to))
 		);
-		/** How many links have to draw before the path reaches each point. */
-		const steps = new Map<Node, number>();
-		return links.map((link) => {
-			const before = steps.get(link.from) ?? 0;
-			if (shown.has(key(link.from, link.to))) {
-				steps.set(link.to, before);
-				return { ...link, start: -Infinity };
-			}
-			steps.set(link.to, before + 1);
-			return { ...link, start: this.now + before * TRACE_MS };
-		});
+		return links.map((link) => ({
+			...link,
+			start: shown.has(key(link.from, link.to)) ? -Infinity : this.now
+		}));
 	}
 
 	private line(source: Node, target: Node) {
@@ -627,40 +579,26 @@ export class SonarScene {
 			}
 			this.edges.stroke({ width: 1.5 * line, color: ACTIVE, alpha: 0.6 });
 		}
-		/** The points the path has reached, with how many steps away they are. */
-		const reached = new Map<Node, number>();
-		const arrivals: { node: Node; glow: number; alpha: number }[] = [];
-		const route = this.routeTo(find(this.hovered));
-		for (const link of this.trace?.links ?? []) {
-			const { from, to, level, start } = link;
+		/** The neighbors the links have reached. */
+		const reached = new Set<Node>();
+		const arrivals: { node: Node; glow: number }[] = [];
+		for (const { from, to, start } of this.trace?.links ?? []) {
 			const progress = Math.min(1, (this.now - start) / TRACE_MS);
-			if (progress <= 0) continue;
-			const near = level === 1;
-			const faded = Math.max(TRACE_FLOOR, 0.7 * TRACE_FADE ** (level - 1));
-			const onRoute = route?.has(link);
-			const alpha = route ? (onRoute ? 1 : ROUTE_ASIDE) : faded;
-			const width = (onRoute || near ? TRACE_WIDTH.near : TRACE_WIDTH.far) * line;
 			const a = this.at(from);
 			const b = this.at(to);
 			const eased = 1 - (1 - progress) ** 3;
 			const tip = { x: a.x + (b.x - a.x) * eased, y: a.y + (b.y - a.y) * eased };
-			const along = (t: number) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-			for (let i = 0; i < TRACE_PIECES && i / TRACE_PIECES < eased; i++) {
-				const pieceFrom = along(i / TRACE_PIECES);
-				const pieceTo = along(Math.min(eased, (i + 1) / TRACE_PIECES));
-				const fade = 1 - (1 - TRACE_END) * ((i + 0.5) / TRACE_PIECES);
-				this.edges
-					.moveTo(pieceFrom.x, pieceFrom.y)
-					.lineTo(pieceTo.x, pieceTo.y)
-					.stroke({ width, color: ACTIVE, alpha: alpha * fade });
-			}
+			this.edges
+				.moveTo(a.x, a.y)
+				.lineTo(tip.x, tip.y)
+				.stroke({ width: TRACE.width * line, color: ACTIVE, alpha: TRACE.alpha });
 			if (progress < 1) {
 				this.edges.circle(tip.x, tip.y, 2.5 * line).fill({ color: ACTIVE, alpha: 1 });
 				continue;
 			}
-			reached.set(to, level);
+			reached.add(to);
 			const glow = (this.now - start - TRACE_MS) / ARRIVAL_MS;
-			if (glow < 1) arrivals.push({ node: to, glow, alpha });
+			if (glow < 1) arrivals.push({ node: to, glow });
 		}
 		if (focus && pointed) {
 			this.line(focus, pointed);
@@ -675,7 +613,7 @@ export class SonarScene {
 			const { x, y } = this.at(node);
 			view.position.set(x, y);
 			view.scale.set(unzoom);
-			// Lit in full as the path reaches it: only links fade, so active and inactive stay apart.
+			// Lit in full as its link reaches it, so that active and inactive stay apart.
 			const lit =
 				!focus ||
 				node === focus ||
@@ -698,11 +636,11 @@ export class SonarScene {
 				.circle(x, y, 11 * unzoom)
 				.stroke({ width: 1.5 * unzoom, color: ACTIVE, alpha: 0.9 });
 		}
-		for (const { node, glow, alpha } of arrivals) {
+		for (const { node, glow } of arrivals) {
 			const { x, y } = this.at(node);
 			this.selection
 				.circle(x, y, (6 + 10 * glow) * unzoom)
-				.stroke({ width: 1.5 * unzoom, color: ACTIVE, alpha: alpha * (1 - glow) });
+				.stroke({ width: 1.5 * unzoom, color: ACTIVE, alpha: TRACE.alpha * (1 - glow) });
 		}
 		const flared = find(this.flare?.name ?? null);
 		const flare = this.flare && (this.now - this.flare.at) / FLARE_MS;
