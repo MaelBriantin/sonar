@@ -1,3 +1,4 @@
+import { BADGE_GAP } from './layout';
 import type { BadgeBox } from './scene';
 
 export interface Rect {
@@ -30,8 +31,16 @@ export interface Offset {
 }
 
 const MARGIN = 16;
-/** What covering things costs: a link of the card's own service the most. */
-const COST = { focusLink: 60, link: 6, point: 300 };
+/**
+ * What covering things costs: the point of the card's own service most of all, so that the card
+ * leaves it in sight wherever it can, then its links.
+ */
+const COST = { ownPoint: 100_000, focusLink: 60, link: 6, point: 300 };
+/**
+ * Room a card leaves around the point of its service, for the star: less than the gap to its
+ * badge, which the card unfolds from and may sit against.
+ */
+const CLEARANCE = 6;
 /** Places tried along each edge, corners included. */
 const STEPS = 8;
 
@@ -89,6 +98,7 @@ export function placeCard(
 			cost += weight * clippedLength(link, rect);
 		}
 		for (const point of obstacles.points) if (contains(rect, point)) cost += COST.point;
+		if (hides(rect, pointOf(anchor))) cost += COST.ownPoint;
 		if (cost < lowest) {
 			lowest = cost;
 			best = offset;
@@ -97,7 +107,10 @@ export function placeCard(
 	return best;
 }
 
-/** Offsets that keep the badge against an edge of the card: corners first, then along each edge. */
+/**
+ * Offsets that keep the badge against an edge of the card: corners first, then along each edge.
+ * Then, for when none of those leaves the point in sight, the card right above or below the badge.
+ */
 function candidates(anchor: BadgeBox, size: { width: number; height: number }): Offset[] {
 	const left = anchor.width - size.width;
 	const top = anchor.height - size.height;
@@ -115,8 +128,37 @@ function candidates(anchor: BadgeBox, size: { width: number; height: number }): 
 		...along(top).flatMap((dy) => [
 			{ dx: 0, dy },
 			{ dx: left, dy }
-		])
+		]),
+		...[-size.height, anchor.height].flatMap((dy) =>
+			[0, left, ...along(left)].map((dx) => ({ dx, dy }))
+		)
 	];
+}
+
+/** The point of the service of `anchor` on screen, beside its badge. */
+export function pointOf(anchor: BadgeBox): { x: number; y: number } {
+	return {
+		x: anchor.side === 'right' ? anchor.x - BADGE_GAP : anchor.x + anchor.width + BADGE_GAP,
+		y: anchor.y + anchor.height / 2
+	};
+}
+
+/** Whether `rect` covers `point`, or comes too close to it to leave its star in sight. */
+export function hides(rect: Rect, point: { x: number; y: number }): boolean {
+	return contains(
+		{
+			x: rect.x - CLEARANCE,
+			y: rect.y - CLEARANCE,
+			width: rect.width + 2 * CLEARANCE,
+			height: rect.height + 2 * CLEARANCE
+		},
+		point
+	);
+}
+
+/** Where a box of `width` goes beside `point`, clear of it: after it, or before it. */
+export function besides(point: { x: number; y: number }, width: number, after: boolean): number {
+	return after ? point.x + CLEARANCE : point.x - CLEARANCE - width;
 }
 
 export function clamp(value: number, min: number, max: number) {

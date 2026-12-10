@@ -34,7 +34,10 @@
 	import { tooltip } from './tooltip';
 	import {
 		cardRect,
+		besides,
 		clamp,
+		hides,
+		pointOf,
 		defaultOffset,
 		isShifted,
 		placeCard,
@@ -42,7 +45,6 @@
 		type Offset,
 		type Rect
 	} from './sonar/placement';
-	import { BADGE_GAP } from './sonar/layout';
 	import type { BadgeBox } from './sonar/scene';
 	import { dependents, isActive, routes } from './stack';
 	import type { Service } from './types/Service';
@@ -172,23 +174,23 @@
 	});
 
 	/** The point of the service on screen, next to its badge. */
-	const point = $derived({
-		x: anchor.side === 'right' ? anchor.x - BADGE_GAP : anchor.x + anchor.width + BADGE_GAP,
-		y: anchor.y + anchor.height / 2
-	});
+	const point = $derived(pointOf(anchor));
 
 	/**
 	 * The card grown: down from its top, so that the header stays where it was, and on the side
-	 * away from the point of the service, so that the point stays in sight. Kept on screen.
+	 * away from the point of the service, so that the point stays in sight. Grown over the point
+	 * all the same, as when the card sits right above it, it moves aside. Kept on screen.
 	 */
-	const grown = $derived({
-		x: clamp(
-			right ? rect.x : rect.x + WIDTH - size.width,
-			MARGIN,
-			innerWidth - size.width - MARGIN
-		),
-		y: clamp(rect.y, MARGIN, innerHeight - size.height - MARGIN),
-		...size
+	const grown = $derived.by(() => {
+		const { width } = size;
+		const y = clamp(rect.y, MARGIN, innerHeight - size.height - MARGIN);
+		let x = right ? rect.x : rect.x + WIDTH - width;
+		if (hides({ x, y, ...size }, point)) {
+			const fits = (at: number) => at >= MARGIN && at + width <= innerWidth - MARGIN;
+			const away = besides(point, width, right);
+			x = fits(away) ? away : besides(point, width, !right);
+		}
+		return { x: clamp(x, MARGIN, innerWidth - width - MARGIN), y, ...size };
 	});
 	const box = $derived(expanded ? grown : { x: rect.x, y: rect.y, width: WIDTH, height });
 
