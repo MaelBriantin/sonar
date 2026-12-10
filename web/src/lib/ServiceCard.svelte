@@ -1,9 +1,25 @@
 <script module lang="ts">
-	/** The size the grown card was last given by hand: the next one grows to it too. */
-	let kept: { width: number; height: number } | null = null;
+	type Size = { width: number; height: number };
+
+	const SIZE_KEY = 'sonar:card-size:';
+
+	/** The size the grown card of `service` was last given by hand, kept by the browser. */
+	function keptSize(service: string): Size | null {
+		try {
+			const size = JSON.parse(localStorage.getItem(SIZE_KEY + service) ?? 'null');
+			return Number.isFinite(size?.width) && Number.isFinite(size?.height) ? size : null;
+		} catch {
+			return null;
+		}
+	}
+
+	function keepSize(service: string, size: Size) {
+		localStorage.setItem(SIZE_KEY + service, JSON.stringify(size));
+	}
 </script>
 
 <script lang="ts">
+	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import Minus from '@lucide/svelte/icons/minus';
 	import Plus from '@lucide/svelte/icons/plus';
 	import { flushSync, untrack } from 'svelte';
@@ -55,6 +71,9 @@
 	} = $props();
 
 	const WIDTH = 340;
+	/** The sides and corners of the grown card, which resize it. */
+	const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const;
+	type Edge = (typeof EDGES)[number];
 	/** The border of the card, inside its width: grown or not, its sides stay in place. */
 	const BORDER = 1;
 	const UNFOLD_MS = 160;
@@ -163,10 +182,10 @@
 		};
 	}
 
-	/** The size the card grows to: the one last given by hand, else as large as allowed. */
+	/** The size the card grows to: the one last given to it by hand, else as large as allowed. */
 	function growth() {
 		right = rect.x + WIDTH / 2 >= point.x;
-		const wanted = kept ?? {
+		const wanted = keptSize(service.name) ?? {
 			width: SIZE.width,
 			height: Math.min(SIZE.height, SIZE.share * innerHeight)
 		};
@@ -177,8 +196,12 @@
 		};
 	}
 
-	/** Calls `move` with how far the pointer went, until it is released. */
-	function follow(event: PointerEvent, move: (dx: number, dy: number) => void) {
+	/** Calls `move` with how far the pointer went, until it is released, then `done`. */
+	function follow(
+		event: PointerEvent,
+		move: (dx: number, dy: number) => void,
+		done: () => void = () => {}
+	) {
 		if (event.button !== 0) return;
 		event.preventDefault();
 		const target = event.currentTarget as HTMLElement;
@@ -189,39 +212,58 @@
 			target.removeEventListener('pointermove', onmove);
 			target.removeEventListener('pointerup', onup);
 			target.removeEventListener('pointercancel', onup);
+			done();
 		};
 		target.addEventListener('pointermove', onmove);
 		target.addEventListener('pointerup', onup);
 		target.addEventListener('pointercancel', onup);
 	}
 
-	/** Moves the card by its header, kept on screen. It still follows its point around the map. */
-	function drag(event: PointerEvent) {
-		if ((event.target as Element).closest('button')) return;
-		const start = { ...box };
-		follow(event, (dx, dy) => {
-			const x = clamp(start.x + dx, MARGIN, innerWidth - start.width - MARGIN);
-			const y = clamp(start.y + dy, MARGIN, innerHeight - start.height - MARGIN);
-			// Back from the grown card to the card it grew from, which the offset is for.
-			const from = expanded && !right ? x + start.width - WIDTH : x;
-			offset = { dx: from - anchor.x, dy: y - anchor.y };
-			moved = true;
-		});
+	/**
+	 * Puts the card at `target`, kept on screen, and grown to its size. It still follows its point
+	 * around the map from there.
+	 */
+	function put(target: Rect) {
+		const x = clamp(target.x, MARGIN, innerWidth - target.width - MARGIN);
+		const y = clamp(target.y, MARGIN, innerHeight - target.height - MARGIN);
+		if (expanded) size = { width: target.width, height: target.height };
+		// Back from the grown card to the card it grew from, which the offset is for.
+		const from = expanded && !right ? x + target.width - WIDTH : x;
+		offset = { dx: from - anchor.x, dy: y - anchor.y };
+		moved = true;
 	}
 
-	/** Resizes the grown card by its free sides: the one away from the point, and the bottom. */
-	function resize(event: PointerEvent, sides: { across: boolean; down: boolean }) {
+	/** Moves the card by its grip. */
+	function drag(event: PointerEvent) {
 		const start = { ...box };
-		follow(event, (dx, dy) => {
-			const space = room(start);
-			size = {
-				width: sides.across
-					? clamp(start.width + (right ? dx : -dx), WIDTH, space.width)
-					: size.width,
-				height: sides.down ? clamp(start.height + dy, height, space.height) : size.height
-			};
-			kept = { ...size };
-		});
+		follow(event, (dx, dy) => put({ ...start, x: start.x + dx, y: start.y + dy }));
+	}
+
+	/**
+	 * Resizes the grown card by `edge`, a side or a corner, as the compass names it: the opposite
+	 * sides stay where they are. No smaller than the card, no larger than the window.
+	 */
+	function resize(event: PointerEvent, edge: Edge) {
+		const start = { ...box };
+		const end = { x: start.x + start.width, y: start.y + start.height };
+		follow(
+			event,
+			(dx, dy) => {
+				let { x, y, width, height: tall } = start;
+				if (edge.includes('w')) {
+					x = clamp(start.x + dx, MARGIN, end.x - WIDTH);
+					width = end.x - x;
+				}
+				if (edge.includes('e')) width = clamp(start.width + dx, WIDTH, innerWidth - MARGIN - x);
+				if (edge.includes('n')) {
+					y = clamp(start.y + dy, MARGIN, end.y - height);
+					tall = end.y - y;
+				}
+				if (edge.includes('s')) tall = clamp(start.height + dy, height, innerHeight - MARGIN - y);
+				put({ x, y, width, height: tall });
+			},
+			() => keepSize(service.name, { width: size.width, height: size.height })
+		);
 	}
 
 	$effect(() => {
@@ -279,6 +321,7 @@
 			duration: UNFOLD_MS,
 			easing: cubicOut,
 			css: (t: number) => `
+				overflow: hidden;
 				width: ${lerp(from.width, to.width, t)}px;
 				height: ${lerp(from.height, to.height, t)}px;
 				border-radius: ${lerp(from.height / 2, 10, t)}px;
@@ -331,9 +374,12 @@
 		style:width={expanded ? null : `${WIDTH - 2 * BORDER}px`}
 		bind:offsetHeight={measured}
 	>
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<!-- Moving the card is for the pointer only, as is moving the map it sits on. -->
-		<header onpointerdown={drag}>
+		<header>
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<!-- Moving the card is for the pointer only, as is moving the map it sits on. -->
+			<span class="grip" onpointerdown={drag} {@attach tooltip('Move')}>
+				<GripVertical size={14} />
+			</span>
 			<span class="dot" class:off={!active} style:--star={ROLE_COLOR[techRole(service.tech)]}
 			></span>
 			{#if icon}<TechIcon {icon} size={15} />{/if}
@@ -445,20 +491,10 @@
 	</div>
 
 	{#if expanded}
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div
-			class="edge across"
-			class:left={!right}
-			onpointerdown={(e) => resize(e, { across: true, down: false })}
-		></div>
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="edge down" onpointerdown={(e) => resize(e, { across: false, down: true })}></div>
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div
-			class="edge corner"
-			class:left={!right}
-			onpointerdown={(e) => resize(e, { across: true, down: true })}
-		></div>
+		{#each EDGES as edge (edge)}
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div class="edge {edge}" onpointerdown={(e) => resize(e, edge)}></div>
+		{/each}
 	{/if}
 </article>
 
@@ -485,12 +521,23 @@
 		display: flex;
 		align-items: baseline;
 		gap: 8px;
-		padding: 14px 16px 0;
-		cursor: grab;
-		user-select: none;
+		padding: 14px 16px 0 10px;
 	}
 
-	header:active {
+	.grip {
+		display: flex;
+		align-self: center;
+		margin-right: -4px;
+		color: var(--muted);
+		cursor: grab;
+		touch-action: none;
+	}
+
+	.grip:hover {
+		color: var(--accent);
+	}
+
+	.grip:active {
 		cursor: grabbing;
 	}
 
@@ -510,43 +557,85 @@
 		stroke-dasharray: 3 4;
 	}
 
-	/* Grips along the free sides of the grown card, inside its border. */
+	/*
+	 * Grown, the card lets its grips stick out of it, astride its border: easy to catch, and clear
+	 * of the scrollbar. Its content clips itself instead.
+	 */
+	.card.expanded {
+		overflow: visible;
+	}
+
+	.expanded .content {
+		overflow: hidden;
+		border-radius: 9px;
+	}
+
 	.edge {
 		position: absolute;
 	}
 
-	.across {
-		top: 0;
-		right: 0;
-		bottom: 0;
-		width: 6px;
-		cursor: ew-resize;
-	}
-
-	.down {
-		left: 0;
-		right: 0;
-		bottom: 0;
-		height: 6px;
+	.n,
+	.s {
+		left: 10px;
+		right: 10px;
+		height: 10px;
 		cursor: ns-resize;
 	}
 
-	.corner {
-		right: 0;
-		bottom: 0;
-		width: 14px;
-		height: 14px;
+	.e,
+	.w {
+		top: 10px;
+		bottom: 10px;
+		width: 10px;
+		cursor: ew-resize;
+	}
+
+	.n {
+		top: -5px;
+	}
+
+	.s {
+		bottom: -5px;
+	}
+
+	.e {
+		right: -5px;
+	}
+
+	.w {
+		left: -5px;
+	}
+
+	.ne,
+	.nw,
+	.se,
+	.sw {
+		width: 18px;
+		height: 18px;
+	}
+
+	.ne {
+		top: -7px;
+		right: -7px;
+		cursor: nesw-resize;
+	}
+
+	.sw {
+		bottom: -7px;
+		left: -7px;
+		cursor: nesw-resize;
+	}
+
+	.nw {
+		top: -7px;
+		left: -7px;
 		cursor: nwse-resize;
 	}
 
-	.across.left,
-	.corner.left {
-		right: auto;
-		left: 0;
-	}
-
-	.corner.left {
-		cursor: nesw-resize;
+	.se {
+		bottom: -7px;
+		right: -7px;
+		cursor: nwse-resize;
 	}
 
 	/* Text lines up on its baseline, which would lift the rest: it centers itself instead. */

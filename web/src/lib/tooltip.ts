@@ -50,12 +50,13 @@ export function tooltip(text: string): Attachment<HTMLElement> {
 
 		node.addEventListener('pointerenter', enter);
 		node.addEventListener('pointerleave', leave);
-		node.addEventListener('click', leave);
+		// A press hides it: a click, or a drag that would carry it along.
+		node.addEventListener('pointerdown', leave);
 		return () => {
 			clearTimeout(timer);
 			node.removeEventListener('pointerenter', enter);
 			node.removeEventListener('pointerleave', leave);
-			node.removeEventListener('click', leave);
+			node.removeEventListener('pointerdown', leave);
 			tip.remove();
 		};
 	};
