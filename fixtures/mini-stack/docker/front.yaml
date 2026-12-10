@@ -1,0 +1,8 @@
+services:
+  front:
+    image: node:24
+    depends_on:
+      - api
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.front.rule=Host(`front.app.localhost`)"

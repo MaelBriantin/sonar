@@ -1,0 +1,7 @@
+services:
+  api:
+    environment:
+      APP_DEBUG: "true"
+  front:
+    deploy:
+      replicas: 0

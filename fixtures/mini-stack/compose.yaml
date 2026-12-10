@@ -1,0 +1,14 @@
+include:
+  - env_file:
+      - .env
+    project_directory: ./
+    path:
+      - ./docker/traefik.yaml
+      - ./docker/mysql.yaml
+      - ./docker/redis.yaml
+      - ./docker/api.yaml
+      - ./docker/front.yaml
+
+networks:
+  default:
+    name: mini

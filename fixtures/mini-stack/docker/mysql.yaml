@@ -1,0 +1,12 @@
+services:
+  mysql:
+    image: mysql:${MYSQL_VERSION}
+    env_file:
+      - envs/mysql.env
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping"]
+
+volumes:
+  mysql-data:

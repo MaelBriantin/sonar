@@ -1,0 +1,24 @@
+services:
+  api:
+    build:
+      context: ./api
+    env_file:
+      - envs/api.env
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.api.rule=Host(`${APP_HOST}`)"
+
+  worker:
+    build:
+      context: ./api
+    profiles:
+      - workers
+    env_file:
+      - envs/api.env
+    depends_on:
+      - api
