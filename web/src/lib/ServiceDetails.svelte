@@ -308,7 +308,7 @@
 					{@render setting(entry, entry.section)}
 				{/each}
 				{#each groupBy(keyed, (entry) => entry.section) as [section, entries] (section)}
-					<h3>{section}</h3>
+					<h3 class="section">{section}</h3>
 					{#each entries as entry (entryId(entry))}
 						{@render setting(entry, entry.key ?? '')}
 					{/each}
@@ -388,6 +388,15 @@
 		font-weight: 400;
 	}
 
+	/* A section of the configuration, as on the card: it stands apart from the rows under it. */
+	h3.section {
+		margin-top: 22px;
+		font-size: 11px;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--muted);
+	}
+
 	h3:first-child {
 		margin-top: 4px;
 	}
@@ -411,13 +420,15 @@
 		border-bottom: 1px solid rgb(255 255 255 / 0.05);
 	}
 
+	/* The name dimmer than its value, so that one reads apart from the other. */
 	.key {
-		color: #c8d3e6;
+		color: #94a3b8;
 		overflow-wrap: anywhere;
 	}
 
 	.value,
 	.raw {
+		color: #e2e8f0;
 		overflow-wrap: anywhere;
 	}
 
