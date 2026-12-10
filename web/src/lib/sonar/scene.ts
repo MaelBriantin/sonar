@@ -50,6 +50,14 @@ const OPENING_SPREAD_MS = 700;
 const POINT_FADE_MS = 300;
 /** How long links take to fade in, once every point is there. */
 const LINK_FADE_MS = 400;
+/** Points drift this far along their ring and back, on screen, each at its own pace. */
+const FLOAT_PX = 3;
+const FLOAT_MS = { min: 7000, spread: 5000 };
+/** A wave runs through the rings from the center out, this often. */
+const RING_WAVE_MS = 6000;
+/** The ping a service sends out when pinned. */
+const PING_MS = 900;
+const PING_REACH = 50;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 6;
 
@@ -86,6 +94,7 @@ export interface SceneOptions {
 export class SonarScene {
 	private readonly world = new Container();
 	private readonly grid = new Graphics();
+	private readonly rings = new Graphics();
 	private readonly edges = new Graphics();
 	private readonly selection = new Graphics();
 	private readonly pointLayer = new Container();
@@ -101,6 +110,14 @@ export class SonarScene {
 	private openedAt = 0;
 	private readonly pointer = new Graphics();
 	private selected: string | null = null;
+	private ping: { name: string; at: number } | null = null;
+	/** The time of the frame being drawn. */
+	private now = 0;
+	/**
+	 * How long each point has drifted, by service: a point stops while hovered or while its card is
+	 * open, so it stays still under the pointer and its card does not shake.
+	 */
+	private readonly drifted = new Map<string, number>();
 	private fitScale = 1;
 	private drag?: { x: number; y: number; worldX: number; worldY: number; moved: boolean };
 	/** Whether the last press ended a drag: Pixi still reports it as a tap. */
@@ -113,7 +130,14 @@ export class SonarScene {
 		private readonly app: Application,
 		private readonly options: SceneOptions
 	) {
-		this.world.addChild(this.grid, this.edges, this.selection, this.pointer, this.pointLayer);
+		this.world.addChild(
+			this.rings,
+			this.grid,
+			this.edges,
+			this.selection,
+			this.pointer,
+			this.pointLayer
+		);
 		app.stage.addChild(this.world);
 		app.renderer.on('resize', () => this.fit());
 		app.ticker.add(() => this.draw());
@@ -157,6 +181,7 @@ export class SonarScene {
 	}
 
 	select(name: string | null) {
+		if (name && name !== this.selected) this.ping = { name, at: performance.now() };
 		this.selected = name;
 	}
 
@@ -168,10 +193,10 @@ export class SonarScene {
 	/** The links and points on screen, for a card to keep in sight. */
 	obstacles(): Obstacles {
 		const scale = this.world.scale.x;
-		const screen = (node: Node) => ({
-			x: this.world.x + (node.x ?? 0) * scale,
-			y: this.world.y + (node.y ?? 0) * scale
-		});
+		const screen = (node: Node) => {
+			const { x, y } = this.at(node);
+			return { x: this.world.x + x * scale, y: this.world.y + y * scale };
+		};
 		return {
 			links: (this.layout?.links ?? []).map(({ source, target }) => {
 				const from = screen(source);
@@ -328,13 +353,40 @@ export class SonarScene {
 		this.world.position.set(pointer.x - anchor.x * scale, pointer.y - anchor.y * scale);
 	}
 
+	/** Where `node` is drawn: drifting a little along its ring, on screen, and back. */
+	private at(node: Node): { x: number; y: number } {
+		const x = node.x ?? 0;
+		const y = node.y ?? 0;
+		const radius = Math.hypot(x, y);
+		if (radius === 0) return { x, y };
+		const seed = hash(node.service.name);
+		const period = FLOAT_MS.min + (seed % 1000) * (FLOAT_MS.spread / 1000);
+		const phase = ((seed >> 10) % 1000) / 1000;
+		const time = this.drifted.get(node.service.name) ?? 0;
+		const drift = (FLOAT_PX / this.world.scale.x) * Math.sin(2 * Math.PI * (time / period + phase));
+		return { x: x - (y / radius) * drift, y: y + (x / radius) * drift };
+	}
+
+	private line(source: Node, target: Node) {
+		const from = this.at(source);
+		const to = this.at(target);
+		this.edges.moveTo(from.x, from.y).lineTo(to.x, to.y);
+	}
+
+	/** The rings, which a slow wave lights up from the center out. */
+	private drawRings() {
+		this.rings.clear();
+		const radii = this.layout?.radii ?? [];
+		const wave = this.now / RING_WAVE_MS;
+		radii.forEach((radius, i) => {
+			const lit = ((Math.sin(2 * Math.PI * (wave - i / radii.length)) + 1) / 2) ** 3;
+			this.rings.circle(0, 0, radius).stroke({ width: 1, color: GRID, alpha: 0.1 + 0.1 * lit });
+		});
+	}
+
 	private drawGrid() {
 		this.grid.clear();
-		const radii = this.layout?.radii ?? [];
 		const outer = this.outerRadius();
-		for (const radius of radii) {
-			this.grid.circle(0, 0, radius).stroke({ width: 1, color: GRID, alpha: 0.12 });
-		}
 		for (let i = 0; i < 12; i++) {
 			const angle = (i / 12) * 2 * Math.PI;
 			this.grid
@@ -369,7 +421,17 @@ export class SonarScene {
 
 	private draw() {
 		if (!this.layout) return;
-		const opened = performance.now() - this.openedAt;
+		const now = performance.now();
+		// A hidden tab draws no frames: drifting on from there beats jumping ahead.
+		const elapsed = Math.min(now - (this.now || now), 100);
+		this.now = now;
+		for (const { node } of this.points) {
+			const name = node.service.name;
+			if (name === this.hovered || this.tracked.includes(name)) continue;
+			this.drifted.set(name, (this.drifted.get(name) ?? 0) + elapsed);
+		}
+		const opened = this.now - this.openedAt;
+		this.drawRings();
 		this.edges.alpha = Math.min(
 			1,
 			Math.max(0, (opened - OPENING_SPREAD_MS - POINT_FADE_MS) / LINK_FADE_MS)
@@ -382,29 +444,28 @@ export class SonarScene {
 		this.edges.clear();
 		for (const { source, target } of this.layout.links) {
 			if (source === focus || target === focus) continue;
-			this.edges.moveTo(source.x ?? 0, source.y ?? 0).lineTo(target.x ?? 0, target.y ?? 0);
+			this.line(source, target);
 		}
 		const line = 1 / this.world.scale.x;
 		this.edges.stroke({ width: line, color: ACTIVE, alpha: focus ? 0.05 : 0.18 });
 		if (focus) {
 			for (const { source, target } of this.layout.links) {
 				if (source !== focus && target !== focus) continue;
-				this.edges.moveTo(source.x ?? 0, source.y ?? 0).lineTo(target.x ?? 0, target.y ?? 0);
+				this.line(source, target);
 			}
 			this.edges.stroke({ width: 1.5 * line, color: ACTIVE, alpha: 0.7 });
 		}
 		if (focus && pointed) {
-			this.edges
-				.moveTo(focus.x ?? 0, focus.y ?? 0)
-				.lineTo(pointed.x ?? 0, pointed.y ?? 0)
-				.stroke({ width: 3 * line, color: ACTIVE, alpha: 1 });
+			this.line(focus, pointed);
+			this.edges.stroke({ width: 3 * line, color: ACTIVE, alpha: 1 });
 		}
 
 		// Points and badges keep their size on screen: zooming spreads them instead of growing them.
 		const unzoom = 1 / this.world.scale.x;
 		this.placeBadges();
 		for (const { node, view, badge, delay, placed } of this.points) {
-			view.position.set(node.x ?? 0, node.y ?? 0);
+			const { x, y } = this.at(node);
+			view.position.set(x, y);
 			view.scale.set(unzoom);
 			const related = !focus || focus.neighbors.has(node.service.name) || node === pointed;
 			const shown = Math.min(1, Math.max(0, (opened - delay) / POINT_FADE_MS));
@@ -416,15 +477,26 @@ export class SonarScene {
 		this.selection.clear();
 		const selected = find(this.selected);
 		if (selected) {
+			const { x, y } = this.at(selected);
 			this.selection
-				.circle(selected.x ?? 0, selected.y ?? 0, 11 * unzoom)
+				.circle(x, y, 11 * unzoom)
 				.stroke({ width: 1.5 * unzoom, color: ACTIVE, alpha: 0.9 });
+		}
+		const pinged = find(this.ping?.name ?? null);
+		const ping = this.ping && (this.now - this.ping.at) / PING_MS;
+		if (pinged && ping !== null && ping < 1) {
+			const { x, y } = this.at(pinged);
+			const reach = 1 - (1 - ping) ** 3;
+			this.selection
+				.circle(x, y, (11 + PING_REACH * reach) * unzoom)
+				.stroke({ width: 1.5 * unzoom, color: ACTIVE, alpha: 0.7 * (1 - ping) });
 		}
 		this.pointer.clear();
 		if (pointed) {
 			const pulse = (14 + 3 * Math.sin(performance.now() / 150)) * unzoom;
+			const { x, y } = this.at(pointed);
 			this.pointer
-				.circle(pointed.x ?? 0, pointed.y ?? 0, pulse)
+				.circle(x, y, pulse)
 				.fill({ color: ACTIVE, alpha: 0.12 })
 				.stroke({ width: 2 * unzoom, color: ACTIVE, alpha: 0.95 });
 		}
@@ -470,8 +542,8 @@ export class SonarScene {
 		const scale = this.world.scale.x;
 		return {
 			name: node.service.name,
-			x: this.world.x + (node.x ?? 0) * scale + badge.x,
-			y: this.world.y + (node.y ?? 0) * scale + badge.y,
+			x: this.world.x + this.at(node).x * scale + badge.x,
+			y: this.world.y + this.at(node).y * scale + badge.y,
 			width: size.width,
 			height: size.height,
 			side
@@ -540,4 +612,11 @@ function createGlowTexture(): Texture {
 	context.fillStyle = gradient;
 	context.fillRect(0, 0, size, size);
 	return Texture.from(canvas);
+}
+
+/** A stable number for `text`, so each point keeps its own pace from one load to the next. */
+function hash(text: string): number {
+	let value = 0;
+	for (const char of text) value = (Math.imul(value, 31) + char.charCodeAt(0)) >>> 0;
+	return value;
 }
