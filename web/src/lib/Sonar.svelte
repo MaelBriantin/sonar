@@ -10,15 +10,15 @@
 		pointed,
 		onselect,
 		onhover,
-		onanchor
+		onanchors
 	}: {
 		stack: Stack;
 		selected: string | null;
-		tracked: string | null;
+		tracked: string[];
 		pointed: string | null;
 		onselect: (name: string | null) => void;
 		onhover: (name: string | null) => void;
-		onanchor: (box: BadgeBox | null) => void;
+		onanchors: (boxes: BadgeBox[]) => void;
 	} = $props();
 
 	let host: HTMLDivElement;
@@ -29,7 +29,7 @@
 		SonarScene.create(host, {
 			onSelect: (name) => onselect(name),
 			onHover: (name) => onhover(name),
-			onAnchor: (box) => onanchor(box)
+			onAnchors: (boxes) => onanchors(boxes)
 		}).then((created) => {
 			if (unmounted) created.destroy();
 			else scene = created;

@@ -15,14 +15,14 @@
 
 	let selected = $state<string | null>(null);
 	let hovered = $state<string | null>(null);
-	let anchor = $state<BadgeBox | null>(null);
+	let anchors = $state<BadgeBox[]>([]);
 	let pointed = $state<string | null>(null);
 	/** The service whose details are open, over the whole map. */
 	let details = $state<string | null>(null);
 	let hoverTimer: ReturnType<typeof setTimeout> | undefined;
 
-	/** A hovered point shows its card over the pinned one, which comes back once the pointer leaves. */
-	const shown = $derived(hovered ?? selected);
+	/** The pinned card stays open: a hovered point shows its own card next to it, on top. */
+	const shown = $derived([...new Set([selected, hovered])].filter((name) => name !== null));
 
 	function select(name: string | null) {
 		selected = name;
@@ -46,25 +46,28 @@
 		{pointed}
 		onselect={select}
 		onhover={hover}
-		onanchor={(box) => (anchor = box)}
+		onanchors={(boxes) => (anchors = boxes)}
 	/>
 	<p class="status">{stack.name} · {stack.services.length} services</p>
-	{@const service = stack.services.find((s) => s.name === shown)}
 	<!-- The badge of a newly shown service is only known from the next frame on. The details take
-	     the place of the card while they are open. -->
-	{#if service && anchor?.name === service.name && !details}
-		{#key service.name}
-			<ServiceCard
-				{stack}
-				{service}
-				{anchor}
-				pinned={service.name === selected}
-				onselect={select}
-				onpoint={(name) => (pointed = name)}
-				ondetails={() => (details = service.name)}
-				onclose={() => select(null)}
-			/>
-		{/key}
+	     the place of the cards while they are open. -->
+	{#if !details}
+		{#each shown as name (name)}
+			{@const service = stack.services.find((s) => s.name === name)}
+			{@const anchor = anchors.find((box) => box.name === name)}
+			{#if service && anchor}
+				<ServiceCard
+					{stack}
+					{service}
+					{anchor}
+					pinned={name === selected}
+					onselect={select}
+					onpoint={(point) => (pointed = point)}
+					ondetails={() => (details = name)}
+					onclose={() => select(null)}
+				/>
+			{/if}
+		{/each}
 	{/if}
 	{@const opened = stack.services.find((s) => s.name === details)}
 	{#if opened}
@@ -80,7 +83,7 @@
 		top: 1rem;
 		left: 1.25rem;
 		margin: 0;
-		font-size: 0.8rem;
+		font-size: 0.9rem;
 		opacity: 0.7;
 	}
 

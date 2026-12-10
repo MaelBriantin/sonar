@@ -14,4 +14,8 @@ profiles: Array<string>,
 /**
  * `Some(0)` is how a stack turns a service off, in its override file.
  */
-replicas: number | null, };
+replicas: number | null, 
+/**
+ * What it runs, as a Simple Icons slug: `nextdotjs`, `symfony`, `redis`…
+ */
+tech: string | null, };

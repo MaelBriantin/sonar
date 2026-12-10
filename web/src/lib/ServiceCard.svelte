@@ -2,6 +2,8 @@
 	import { cubicOut } from 'svelte/easing';
 	import { serviceDetail } from './api';
 	import { isOverridden } from './origins';
+	import { techIcon } from './tech';
+	import TechIcon from './TechIcon.svelte';
 	import type { BadgeBox } from './sonar/scene';
 	import { dependents, isActive, routes } from './stack';
 	import type { Service } from './types/Service';
@@ -30,7 +32,7 @@
 		onclose: () => void;
 	} = $props();
 
-	const WIDTH = 300;
+	const WIDTH = 340;
 	const MARGIN = 16;
 	const UNFOLD_MS = 160;
 
@@ -41,6 +43,7 @@
 
 	const detail = $derived(serviceDetail(service.name));
 	const active = $derived(isActive(service));
+	const icon = $derived(techIcon(service.tech));
 	const usedBy = $derived(dependents(stack, service.name));
 	const urls = $derived(routes(service));
 	const byName = $derived(new Map(stack.services.map((s) => [s.name, s])));
@@ -113,6 +116,7 @@
 	<div class="content" style:width="{WIDTH}px" bind:offsetHeight={height}>
 		<header>
 			<span class="dot" class:off={!active}></span>
+			{#if icon}<TechIcon {icon} size={15} />{/if}
 			<h2>{service.name}</h2>
 			{#if pinned}
 				<button class="details" onclick={ondetails}>details</button>
@@ -122,19 +126,18 @@
 			{/if}
 		</header>
 
-		<p class="state">
-			{#if service.profiles.length > 0}
-				profile {service.profiles.join(', ')}
-			{:else if service.replicas === 0}
+		<!-- An enabled service says so by the color of its dot alone. -->
+		{#if service.profiles.length > 0}
+			<p class="state">profile {service.profiles.join(', ')}</p>
+		{:else if service.replicas === 0}
+			<p class="state">
 				disabled
 				{#await detail then detail}
 					{@const at = disabledAt(detail)}
 					{#if at}<span class="muted">in {at}</span>{/if}
 				{/await}
-			{:else}
-				enabled
-			{/if}
-		</p>
+			</p>
+		{/if}
 
 		<dl>
 			{#if service.image}
@@ -213,7 +216,7 @@
 		border-radius: 10px;
 		box-shadow: 0 12px 40px rgb(0 0 0 / 0.55);
 		backdrop-filter: blur(8px);
-		font-size: 12px;
+		font-size: 13px;
 		pointer-events: none;
 	}
 
@@ -250,7 +253,7 @@
 	h2 {
 		flex: 1;
 		margin: 0;
-		font-size: 14px;
+		font-size: 16px;
 		color: var(--accent);
 		overflow-wrap: anywhere;
 	}
@@ -259,7 +262,7 @@
 		padding: 1px 8px;
 		border: 1px solid var(--line);
 		border-radius: 999px;
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--accent);
 	}
 
@@ -268,7 +271,7 @@
 	}
 
 	.close {
-		font-size: 16px;
+		font-size: 18px;
 		line-height: 1;
 		color: var(--muted);
 	}
@@ -313,7 +316,7 @@
 
 	h3 {
 		margin: 14px 0 6px;
-		font-size: 10px;
+		font-size: 11px;
 		font-weight: 400;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -330,7 +333,7 @@
 		padding: 2px 8px;
 		border: 1px solid var(--line);
 		border-radius: 999px;
-		font-size: 11px;
+		font-size: 12px;
 	}
 
 	.chip:hover {
@@ -351,12 +354,12 @@
 		gap: 12px;
 		white-space: nowrap;
 		overflow: hidden;
-		line-height: 16px;
-		min-height: 16px;
+		line-height: 18px;
+		min-height: 18px;
 		margin-top: 14px;
 		padding-top: 10px;
 		border-top: 1px solid rgb(255 255 255 / 0.06);
-		font-size: 11px;
+		font-size: 12px;
 	}
 
 	.muted {
@@ -365,7 +368,7 @@
 
 	.hint {
 		flex-shrink: 0;
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--muted);
 	}
 

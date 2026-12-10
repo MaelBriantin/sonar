@@ -62,7 +62,7 @@ export interface Layout {
  * Services nothing depends on and that depend on nothing go on an extra outer ring: they are not part
  * of the infrastructure the center stands for.
  */
-export function createLayout(stack: Stack, badgeSize: (name: string) => Size): Layout {
+export function createLayout(stack: Stack, badgeSize: (service: Service) => Size): Layout {
 	const byName = new Map(stack.services.map((service) => [service.name, service]));
 	const dependents = new Set(
 		stack.services.flatMap((service) => service.depends_on.map((d) => d.service))
@@ -95,7 +95,7 @@ export function createLayout(stack: Stack, badgeSize: (name: string) => Size): L
 			ring: isolated(service) ? outerRing : depth(service),
 			active: isActive(service),
 			neighbors: new Set([service.name]),
-			badge: badgeSize(service.name),
+			badge: badgeSize(service),
 			side: 'right'
 		};
 	});

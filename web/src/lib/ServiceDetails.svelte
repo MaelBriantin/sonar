@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Check from '@lucide/svelte/icons/check';
+	import Copy from '@lucide/svelte/icons/copy';
 	import Eye from '@lucide/svelte/icons/eye';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import { onMount } from 'svelte';
@@ -6,6 +8,8 @@
 	import { serviceDetail } from './api';
 	import { entryId, fileKind, isOverridden } from './origins';
 	import { isActive } from './stack';
+	import { techIcon } from './tech';
+	import TechIcon from './TechIcon.svelte';
 	import type { Entry } from './types/Entry';
 	import type { Origin } from './types/Origin';
 	import type { Service } from './types/Service';
@@ -16,14 +20,19 @@
 	type Tab = 'overridden' | 'environment' | 'configuration';
 
 	const MASK = '••••••••';
+	/** How long the copy button says it copied. */
+	const COPIED_MS = 1200;
 
 	let dialog: HTMLDialogElement;
 	/** Picked by the user; until then, the first tab with something in it. */
 	let picked = $state<Tab | null>(null);
 	let query = $state('');
 	const revealed = new SvelteSet<string>();
+	let copied = $state<string | null>(null);
+	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const detail = $derived(serviceDetail(service.name));
+	const icon = $derived(techIcon(service.tech));
 
 	onMount(() => dialog.showModal());
 
@@ -35,6 +44,16 @@
 		const id = entryId(entry);
 		if (revealed.has(id)) revealed.delete(id);
 		else revealed.add(id);
+	}
+
+	/** Copies the value itself, a hidden secret included: copying is asking for it. */
+	async function copy(entry: Entry) {
+		if (entry.value === null) return;
+		await navigator.clipboard.writeText(entry.value);
+		const id = entryId(entry);
+		copied = id;
+		clearTimeout(copiedTimer);
+		copiedTimer = setTimeout(() => (copied = copied === id ? null : copied), COPIED_MS);
 	}
 
 	function label(entry: Entry): string {
@@ -79,16 +98,25 @@
 	{:else}
 		<span class="value">{entry.value}</span>
 	{/if}
-	{#if entry.secret}
-		<button
-			class="reveal"
-			onclick={() => toggle(entry)}
-			aria-label={hidden(entry) ? 'Show' : 'Hide'}
-			title={hidden(entry) ? 'Show' : 'Hide'}
-		>
-			{#if hidden(entry)}<Eye size={13} />{:else}<EyeOff size={13} />{/if}
-		</button>
-	{/if}
+{/snippet}
+
+{#snippet actions(entry: Entry)}
+	<span class="actions">
+		{#if entry.value !== null}
+			<button onclick={() => copy(entry)} aria-label="Copy" title="Copy">
+				{#if copied === entryId(entry)}<Check size={15} />{:else}<Copy size={15} />{/if}
+			</button>
+		{/if}
+		{#if entry.secret}
+			<button
+				onclick={() => toggle(entry)}
+				aria-label={hidden(entry) ? 'Show' : 'Hide'}
+				title={hidden(entry) ? 'Show' : 'Hide'}
+			>
+				{#if hidden(entry)}<Eye size={15} />{:else}<EyeOff size={15} />{/if}
+			</button>
+		{/if}
+	</span>
 {/snippet}
 
 {#snippet setting(entry: Entry, name: string)}
@@ -100,6 +128,7 @@
 			{#if entry.key === null || entry.value !== null}{@render value(entry)}{/if}
 			{@render variables(origin?.variables ?? [])}
 		</div>
+		{@render actions(entry)}
 		{#if origin}{@render file(origin.file, origin.line, origin.via_line)}{/if}
 	</div>
 {/snippet}
@@ -129,16 +158,14 @@
 	<div class="panel">
 		<header>
 			<span class="dot" class:off={!isActive(service)}></span>
+			{#if icon}<TechIcon {icon} size={17} />{/if}
 			<h2>{service.name}</h2>
-			<span class="muted">
-				{#if service.profiles.length > 0}
-					profile {service.profiles.join(', ')}
-				{:else if service.replicas === 0}
-					disabled
-				{:else}
-					enabled
-				{/if}
-			</span>
+			<!-- An enabled service says so by the color of its dot alone. -->
+			{#if service.profiles.length > 0}
+				<span class="muted">profile {service.profiles.join(', ')}</span>
+			{:else if service.replicas === 0}
+				<span class="muted">disabled</span>
+			{/if}
 			<span class="muted image">
 				{#if service.image}image {service.image}{:else if service.build}build {service.build}{/if}
 			</span>
@@ -180,6 +207,7 @@
 							<div class="row">
 								<span class="key">{label(entry)}</span>
 								<span>{@render value(entry)}</span>
+								{@render actions(entry)}
 							</div>
 							<ol class="history">
 								{#each entry.origins as origin, i (i)}
@@ -205,6 +233,7 @@
 									{@render value(entry)}
 									{@render variables(last(entry)?.variables ?? [])}
 								</div>
+								{@render actions(entry)}
 								<span class="muted line">
 									:{last(entry)?.line}
 									{#if entry.origins.length > 1}<span title="overridden">↺</span>{/if}
@@ -239,16 +268,16 @@
 		--include: #c4b5fd;
 		--env: #86efac;
 
-		width: min(880px, calc(100vw - 64px));
+		width: min(960px, calc(100vw - 64px));
 		/* One size whatever the service or the tab: the content scrolls inside. */
-		height: min(640px, 80vh);
+		height: min(700px, 80vh);
 		padding: 0;
 		border: 1px solid var(--line);
 		border-radius: 12px;
 		background: rgb(8 12 22 / 0.94);
 		box-shadow: 0 24px 80px rgb(0 0 0 / 0.6);
 		color: inherit;
-		font-size: 12px;
+		font-size: 13px;
 	}
 
 	dialog[open] {
@@ -296,7 +325,7 @@
 
 	h2 {
 		margin: 0;
-		font-size: 15px;
+		font-size: 17px;
 		color: var(--accent);
 	}
 
@@ -308,7 +337,7 @@
 	}
 
 	.close {
-		font-size: 18px;
+		font-size: 20px;
 		line-height: 1;
 		color: var(--muted);
 	}
@@ -347,16 +376,24 @@
 		font: inherit;
 	}
 
+	/* One grid for the whole tab, which rows share through subgrid: columns line up across rows. */
 	.body {
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
 		padding: 12px 20px 20px;
+		display: grid;
+		grid-template-columns: fit-content(40%) minmax(0, 1fr) auto auto;
+		column-gap: 12px;
+		align-content: start;
+	}
+	.body > * {
+		grid-column: 1 / -1;
 	}
 
 	h3 {
 		margin: 16px 0 6px;
-		font-size: 11px;
+		font-size: 12px;
 		font-weight: 400;
 	}
 
@@ -366,18 +403,19 @@
 
 	.row {
 		display: grid;
-		grid-template-columns: minmax(140px, 30%) 1fr auto;
-		gap: 12px;
+		grid-template-columns: subgrid;
 		padding: 4px 0;
 		border-bottom: 1px solid rgb(255 255 255 / 0.03);
 	}
 
 	.entry .row {
-		grid-template-columns: minmax(140px, 30%) 1fr;
+		grid-column: 1 / -1;
 		border: 0;
 	}
 
 	.entry {
+		display: grid;
+		grid-template-columns: subgrid;
 		padding: 8px 0;
 		border-bottom: 1px solid rgb(255 255 255 / 0.05);
 	}
@@ -397,19 +435,26 @@
 		color: var(--muted);
 	}
 
-	.reveal {
-		margin-left: 8px;
-		vertical-align: -2px;
+	/* Same place on every row, whatever the value: copy, then show or hide a secret. */
+	.actions {
+		display: flex;
+		gap: 6px;
+		align-items: flex-start;
+		padding-top: 1px;
+	}
+
+	.actions button {
 		color: var(--muted);
 	}
 
-	.reveal:hover {
+	.actions button:hover {
 		color: var(--accent);
 	}
 
 	.history {
+		grid-column: 2 / -1;
 		margin: 6px 0 0;
-		padding-left: calc(min(140px, 30%) + 12px);
+		padding-left: 0;
 		list-style: none;
 	}
 
@@ -432,7 +477,7 @@
 		margin: 2px 0 0;
 		padding: 0;
 		list-style: none;
-		font-size: 11px;
+		font-size: 12px;
 	}
 
 	.line {

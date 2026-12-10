@@ -25,6 +25,8 @@ pub struct Service {
     pub profiles: Vec<String>,
     /// `Some(0)` is how a stack turns a service off, in its override file.
     pub replicas: Option<u32>,
+    /// What it runs, as a Simple Icons slug: `nextdotjs`, `symfony`, `redis`…
+    pub tech: Option<String>,
 }
 
 #[derive(Serialize, TS)]

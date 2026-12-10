@@ -9,6 +9,8 @@ import {
 	Texture,
 	type FederatedPointerEvent
 } from 'pixi.js';
+import { techIcon } from '../tech';
+import type { Service } from '../types/Service';
 import type { Stack } from '../types/Stack';
 import {
 	BADGE_GAP,
@@ -28,9 +30,15 @@ const INACTIVE = 0x64748b;
 const LABEL = 0xc8d3e6;
 const BADGE = 0x0b1220;
 const BADGE_PADDING = { x: 7, y: 3 };
+/** Size of the icon of what a service runs, before its name in the badge. */
+const ICON_SIZE = 11;
+const ICON_GAP = 5;
+/** Pixels of the icon textures: sharp up to the deepest zoom. */
+const ICON_RESOLUTION = 96;
 const FONT = 'JetBrains Mono';
-const LABEL_MARGIN = 120;
-const LABEL_STYLE = new TextStyle({ fontFamily: FONT, fontSize: 11, fill: LABEL });
+/** Pixels kept free around the map when it fits the screen. */
+const SCREEN_MARGIN = 24;
+const LABEL_STYLE = new TextStyle({ fontFamily: FONT, fontSize: 12, fill: LABEL });
 /** Opacity of what is not related to the service under focus. */
 const DIMMED = 0.12;
 /** Pixels the pointer may move during a click before it counts as a drag. */
@@ -53,6 +61,8 @@ interface Point {
 	side: Side;
 	/** How long after the map opens the point starts to fade in. */
 	delay: number;
+	/** Whether there is room for its badge at this zoom. */
+	placed: boolean;
 }
 
 /** The badge of a service, on screen. */
@@ -68,8 +78,8 @@ export interface BadgeBox {
 export interface SceneOptions {
 	onSelect: (name: string | null) => void;
 	onHover: (name: string | null) => void;
-	/** Where the badge of the tracked service is on screen, each time it moves. */
-	onAnchor: (box: BadgeBox | null) => void;
+	/** Where the badges of the tracked services are on screen, each time one moves. */
+	onAnchors: (boxes: BadgeBox[]) => void;
 }
 
 export class SonarScene {
@@ -79,11 +89,13 @@ export class SonarScene {
 	private readonly selection = new Graphics();
 	private readonly pointLayer = new Container();
 	private readonly glow = createGlowTexture();
+	/** One texture per icon, shared by the services that run the same thing. */
+	private readonly icons = new Map<string, Texture>();
 	private layout?: Layout;
 	private points: Point[] = [];
 	private readonly names = new Map<Container, string>();
 	private hovered: string | null = null;
-	private tracked: string | null = null;
+	private tracked: string[] = [];
 	private pointed: string | null = null;
 	private openedAt = 0;
 	private readonly pointer = new Graphics();
@@ -92,7 +104,9 @@ export class SonarScene {
 	private drag?: { x: number; y: number; worldX: number; worldY: number; moved: boolean };
 	/** Whether the last press ended a drag: Pixi still reports it as a tap. */
 	private dragged = false;
-	private anchor: BadgeBox | null = null;
+	private anchors: BadgeBox[] = [];
+	/** The view the badges were last placed for: placing them again only matters once it moves. */
+	private placedFor = '';
 
 	private constructor(
 		private readonly app: Application,
@@ -135,6 +149,7 @@ export class SonarScene {
 
 		this.layout = createLayout(stack, badgeSize);
 		this.points = this.layout.nodes.map((node) => this.createPoint(node));
+		this.placedFor = '';
 		this.openedAt = performance.now();
 		this.drawGrid();
 		this.fit();
@@ -149,14 +164,15 @@ export class SonarScene {
 		this.pointed = name;
 	}
 
-	/** Follows the point of service `name` on screen, through `onAnchor`. */
-	track(name: string | null) {
-		this.tracked = name;
+	/** Follows the points of services `names` on screen, through `onAnchors`. */
+	track(names: string[]) {
+		this.tracked = names;
 	}
 
 	destroy() {
 		this.layout?.simulation.stop();
 		this.glow.destroy(true);
+		for (const texture of this.icons.values()) texture.destroy(true);
 		this.app.destroy(true, { children: true });
 	}
 
@@ -178,22 +194,44 @@ export class SonarScene {
 			resolution: window.devicePixelRatio * 2
 		});
 		label.alpha = node.active ? 0.9 : 0.45;
-		label.position.set(BADGE_PADDING.x, BADGE_PADDING.y);
+		const icon = this.iconSprite(node.service.tech);
+		if (icon) {
+			icon.alpha = label.alpha;
+			icon.position.set(BADGE_PADDING.x, (height - ICON_SIZE) / 2);
+		}
+		label.position.set(BADGE_PADDING.x + (icon ? ICON_SIZE + ICON_GAP : 0), BADGE_PADDING.y);
 		const frame = new Graphics()
 			.roundRect(0, 0, width, height, height / 2)
 			.fill({ color: BADGE, alpha: node.active ? 0.85 : 0 })
 			.stroke({ width: 1, color, alpha: node.active ? 0.35 : 0.3 });
 		const badge = new Container();
 		badge.addChild(frame, label);
+		if (icon) badge.addChild(icon);
 		badge.position.set(side === 'right' ? BADGE_GAP : -BADGE_GAP - width, -height / 2);
+
+		const point: Point = {
+			node,
+			view,
+			badge,
+			size: { width, height },
+			side,
+			delay: (Math.hypot(node.x ?? 0, node.y ?? 0) / this.outerRadius()) * OPENING_SPREAD_MS,
+			placed: true
+		};
 
 		view.addChild(halo, core, badge);
 		view.eventMode = 'static';
 		view.cursor = 'pointer';
+		// Not `badge.visible`: the badge of the hovered service hides behind its card, and losing the
+		// pointer for that would close the card, show the badge again, and so on.
 		view.hitArea = {
 			contains: (x: number, y: number) =>
 				Math.hypot(x, y) <= POINT_REACH ||
-				(x >= badge.x && x <= badge.x + width && y >= badge.y && y <= badge.y + height)
+				(point.placed &&
+					x >= badge.x &&
+					x <= badge.x + width &&
+					y >= badge.y &&
+					y <= badge.y + height)
 		};
 		// Pixi follows the pointer over the whole page: a point under the pinned card is no hover.
 		view.on('pointerover', (event) => {
@@ -204,14 +242,20 @@ export class SonarScene {
 		});
 		this.names.set(view, name);
 		this.pointLayer.addChild(view);
-		return {
-			node,
-			view,
-			badge,
-			size: { width, height },
-			side,
-			delay: (Math.hypot(node.x ?? 0, node.y ?? 0) / this.outerRadius()) * OPENING_SPREAD_MS
-		};
+		return point;
+	}
+
+	private iconSprite(slug: string | null): Sprite | undefined {
+		const icon = techIcon(slug);
+		if (!icon) return undefined;
+		let texture = this.icons.get(icon.slug);
+		if (!texture) {
+			texture = createIconTexture(icon.path);
+			this.icons.set(icon.slug, texture);
+		}
+		const sprite = new Sprite({ texture, tint: LABEL });
+		sprite.width = sprite.height = ICON_SIZE;
+		return sprite;
 	}
 
 	private hover(name: string | null) {
@@ -279,11 +323,21 @@ export class SonarScene {
 		return this.layout?.radii.at(-1) ?? RING_GAP;
 	}
 
-	/** Centers the whole stack in the screen, which also resets zoom and pan. */
+	/**
+	 * Centers the whole stack in the screen, which also resets zoom and pan. Badges keep their size on
+	 * screen, so each one bounds the zoom: it must fit between its point and the edge.
+	 */
 	private fit() {
 		const { width, height } = this.app.screen;
-		const radius = this.outerRadius() + LABEL_MARGIN;
-		this.fitScale = Math.min(width, height) / (2 * radius);
+		let scale = (Math.min(width, height) / 2 - SCREEN_MARGIN) / this.outerRadius();
+		for (const { node, size } of this.points) {
+			const x = Math.abs(node.x ?? 0);
+			const y = Math.abs(node.y ?? 0);
+			if (x > 0) scale = Math.min(scale, (width / 2 - SCREEN_MARGIN - BADGE_GAP - size.width) / x);
+			if (y > 0) scale = Math.min(scale, (height / 2 - SCREEN_MARGIN - size.height / 2) / y);
+		}
+		// A window too small for the badges still shows the map, with badges going past its edges.
+		this.fitScale = Math.max(scale, 0.05);
 		this.world.position.set(width / 2, height / 2);
 		this.world.scale.set(this.fitScale);
 	}
@@ -305,87 +359,141 @@ export class SonarScene {
 			if (source === focus || target === focus) continue;
 			this.edges.moveTo(source.x ?? 0, source.y ?? 0).lineTo(target.x ?? 0, target.y ?? 0);
 		}
-		this.edges.stroke({ width: 1, color: ACTIVE, alpha: focus ? 0.05 : 0.18 });
+		const line = 1 / this.world.scale.x;
+		this.edges.stroke({ width: line, color: ACTIVE, alpha: focus ? 0.05 : 0.18 });
 		if (focus) {
 			for (const { source, target } of this.layout.links) {
 				if (source !== focus && target !== focus) continue;
 				this.edges.moveTo(source.x ?? 0, source.y ?? 0).lineTo(target.x ?? 0, target.y ?? 0);
 			}
-			this.edges.stroke({ width: 1.5, color: ACTIVE, alpha: 0.7 });
+			this.edges.stroke({ width: 1.5 * line, color: ACTIVE, alpha: 0.7 });
 		}
 		if (focus && pointed) {
 			this.edges
 				.moveTo(focus.x ?? 0, focus.y ?? 0)
 				.lineTo(pointed.x ?? 0, pointed.y ?? 0)
-				.stroke({ width: 3, color: ACTIVE, alpha: 1 });
+				.stroke({ width: 3 * line, color: ACTIVE, alpha: 1 });
 		}
 
-		for (const { node, view, badge, delay } of this.points) {
+		// Points and badges keep their size on screen: zooming spreads them instead of growing them.
+		const unzoom = 1 / this.world.scale.x;
+		this.placeBadges();
+		for (const { node, view, badge, delay, placed } of this.points) {
 			view.position.set(node.x ?? 0, node.y ?? 0);
+			view.scale.set(unzoom);
 			const related = !focus || focus.neighbors.has(node.service.name) || node === pointed;
 			const shown = Math.min(1, Math.max(0, (opened - delay) / POINT_FADE_MS));
 			view.alpha = (related ? 1 : DIMMED) * shown;
 			// The card of the tracked service unfolds from its badge and takes its place.
-			badge.visible = node.service.name !== this.tracked;
+			badge.visible = !this.tracked.includes(node.service.name) && placed;
 		}
 
 		this.selection.clear();
 		const selected = find(this.selected);
 		if (selected) {
 			this.selection
-				.circle(selected.x ?? 0, selected.y ?? 0, 11)
-				.stroke({ width: 1.5, color: ACTIVE, alpha: 0.9 });
+				.circle(selected.x ?? 0, selected.y ?? 0, 11 * unzoom)
+				.stroke({ width: 1.5 * unzoom, color: ACTIVE, alpha: 0.9 });
 		}
 		this.pointer.clear();
 		if (pointed) {
-			const pulse = 14 + 3 * Math.sin(performance.now() / 150);
+			const pulse = (14 + 3 * Math.sin(performance.now() / 150)) * unzoom;
 			this.pointer
 				.circle(pointed.x ?? 0, pointed.y ?? 0, pulse)
 				.fill({ color: ACTIVE, alpha: 0.12 })
-				.stroke({ width: 2, color: ACTIVE, alpha: 0.95 });
+				.stroke({ width: 2 * unzoom, color: ACTIVE, alpha: 0.95 });
 		}
-		this.moveAnchor(this.badgeBox(this.tracked));
+		this.moveAnchors(
+			this.tracked.flatMap((name) => {
+				const box = this.badgeBox(name);
+				return box ? [box] : [];
+			})
+		);
 	}
 
-	private badgeBox(name: string | null): BadgeBox | null {
-		const point = this.points.find(({ node }) => node.service.name === name);
-		if (!point) return null;
-		const { node, badge, size, side } = point;
-		const corner = this.world.toGlobal({
-			x: (node.x ?? 0) + badge.x,
-			y: (node.y ?? 0) + badge.y
-		});
+	/**
+	 * Finds the badges there is room for at this zoom, as on a map: a badge that would cover one
+	 * already placed stays hidden until zooming in makes room. Active services come first, from the
+	 * center out. Hovering changes nothing here, or badges would come and go under the pointer.
+	 */
+	private placeBadges() {
+		const view = `${this.world.x},${this.world.y},${this.world.scale.x}`;
+		if (view === this.placedFor) return;
+		this.placedFor = view;
+		const order = [...this.points].sort(
+			(a, b) =>
+				Number(b.node.active) - Number(a.node.active) ||
+				a.node.ring - b.node.ring ||
+				a.node.service.name.localeCompare(b.node.service.name)
+		);
+		const taken: BadgeBox[] = [];
+		for (const point of order) {
+			const box = this.screenBox(point);
+			point.placed = taken.every(
+				(other) =>
+					box.x >= other.x + other.width ||
+					other.x >= box.x + box.width ||
+					box.y >= other.y + other.height ||
+					other.y >= box.y + box.height
+			);
+			if (point.placed) taken.push(box);
+		}
+	}
+
+	/** Where the badge of `point` is on screen, shown or not. */
+	private screenBox({ node, badge, size, side }: Point): BadgeBox {
 		const scale = this.world.scale.x;
 		return {
 			name: node.service.name,
-			x: corner.x,
-			y: corner.y,
-			width: size.width * scale,
-			height: size.height * scale,
+			x: this.world.x + (node.x ?? 0) * scale + badge.x,
+			y: this.world.y + (node.y ?? 0) * scale + badge.y,
+			width: size.width,
+			height: size.height,
 			side
 		};
 	}
 
-	private moveAnchor(box: BadgeBox | null) {
-		const previous = this.anchor;
+	private badgeBox(name: string | null): BadgeBox | null {
+		const point = this.points.find(({ node }) => node.service.name === name);
+		return point ? this.screenBox(point) : null;
+	}
+
+	private moveAnchors(boxes: BadgeBox[]) {
+		const previous = this.anchors;
 		const moved =
-			!box || !previous
-				? box !== previous
-				: box.name !== previous.name ||
-					box.side !== previous.side ||
+			boxes.length !== previous.length ||
+			boxes.some((box, i) => {
+				const before = previous[i];
+				return (
+					box.name !== before.name ||
+					box.side !== before.side ||
 					(['x', 'y', 'width', 'height'] as const).some(
-						(key) => Math.abs(box[key] - previous[key]) > 0.5
-					);
+						(key) => Math.abs(box[key] - before[key]) > 0.5
+					)
+				);
+			});
 		if (!moved) return;
-		this.anchor = box;
-		this.options.onAnchor(box);
+		this.anchors = boxes;
+		this.options.onAnchors(boxes);
 	}
 }
 
-/** Size of the badge of service `name`, known before any badge is drawn so the layout makes room for it. */
-function badgeSize(name: string): Size {
-	const { width, height } = CanvasTextMetrics.measureText(name, LABEL_STYLE);
-	return { width: width + 2 * BADGE_PADDING.x, height: height + 2 * BADGE_PADDING.y };
+/** Size of the badge of `service`, known before any badge is drawn so the layout makes room for it. */
+function badgeSize(service: Service): Size {
+	const { width, height } = CanvasTextMetrics.measureText(service.name, LABEL_STYLE);
+	const icon = techIcon(service.tech) ? ICON_SIZE + ICON_GAP : 0;
+	return { width: width + icon + 2 * BADGE_PADDING.x, height: height + 2 * BADGE_PADDING.y };
+}
+
+/** A Simple Icons path, 24 units wide, drawn white so a tint gives it any color. */
+function createIconTexture(path: string): Texture {
+	const canvas = document.createElement('canvas');
+	canvas.width = canvas.height = ICON_RESOLUTION;
+	const context = canvas.getContext('2d')!;
+	context.scale(ICON_RESOLUTION / 24, ICON_RESOLUTION / 24);
+	context.fillStyle = '#ffffff';
+	context.fill(new Path2D(path));
+	return Texture.from(canvas);
 }
 
 function createGlowTexture(): Texture {

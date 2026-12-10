@@ -2,9 +2,13 @@ mod dotenv;
 mod files;
 mod model;
 mod origins;
+mod tech;
 mod yaml;
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 
 use anyhow::{Context, bail};
 use serde::Deserialize;
@@ -81,6 +85,7 @@ struct ProjectDependency {
 #[derive(Deserialize)]
 struct Build {
     context: Option<String>,
+    dockerfile: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -90,11 +95,26 @@ struct Deploy {
 
 impl Project {
     fn into_stack(self, root: &Path) -> Stack {
-        let services = self
+        let mut services = self
             .services
             .unwrap_or_default()
             .into_iter()
             .map(|(name, service)| Service {
+                tech: tech::detect(
+                    &name,
+                    service.image.as_deref(),
+                    service
+                        .build
+                        .as_ref()
+                        .and_then(|build| {
+                            Some(tech::Build {
+                                context: Path::new(build.context.as_deref()?),
+                                dockerfile: build.dockerfile.as_deref(),
+                            })
+                        })
+                        .as_ref(),
+                )
+                .map(str::to_owned),
                 name,
                 image: service.image,
                 build: service.build.and_then(|build| build.context).map(
@@ -118,7 +138,20 @@ impl Project {
                 profiles: service.profiles.unwrap_or_default(),
                 replicas: service.deploy.and_then(|deploy| deploy.replicas),
             })
+            .collect::<Vec<_>>();
+        // A service may run an image another one builds: it runs what that one does.
+        let built: HashMap<String, Option<String>> = services
+            .iter()
+            .filter(|service| service.build.is_some())
+            .filter_map(|service| Some((service.image.clone()?, service.tech.clone())))
             .collect();
+        for service in &mut services {
+            if service.build.is_none()
+                && let Some(tech) = service.image.as_ref().and_then(|image| built.get(image))
+            {
+                service.tech.clone_from(tech);
+            }
+        }
         Stack {
             name: self.name,
             services,
