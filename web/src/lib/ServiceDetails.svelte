@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
-	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Eye from '@lucide/svelte/icons/eye';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
@@ -55,6 +55,18 @@
 		const id = entryId(entry);
 		if (unfolded.has(id)) unfolded.delete(id);
 		else unfolded.add(id);
+	}
+
+	function foldable(entry: Entry): boolean {
+		return clipped.has(entryId(entry)) || unfolded.has(entryId(entry));
+	}
+
+	/** A click on a row cut short folds it too, unless it was meant for a button or picked text. */
+	function clickRow(event: MouseEvent, entry: Entry) {
+		if (!foldable(entry)) return;
+		if ((event.target as Element).closest('button')) return;
+		if (window.getSelection()?.toString()) return;
+		fold(entry);
 	}
 
 	/**
@@ -134,6 +146,25 @@
 	{/if}
 {/snippet}
 
+<!-- Each row starts with it, or with its empty slot, so that keys line up. -->
+{#snippet chevron(entry: Entry)}
+	{#if foldable(entry)}
+		{@const open = unfolded.has(entryId(entry))}
+		<button
+			class="fold"
+			class:open
+			onclick={() => fold(entry)}
+			aria-expanded={open}
+			aria-label={open ? 'Fold' : 'Unfold'}
+			title={open ? 'Fold' : 'Unfold'}
+		>
+			<ChevronRight size={14} />
+		</button>
+	{:else}
+		<span></span>
+	{/if}
+{/snippet}
+
 {#snippet actions(entry: Entry)}
 	<span class="actions">
 		{#if entry.value !== null}
@@ -151,25 +182,21 @@
 				{#if hidden(entry)}<Eye size={15} />{:else}<EyeOff size={15} />{/if}
 			</button>
 		{/if}
-		{#if clipped.has(entryId(entry)) || unfolded.has(entryId(entry))}
-			{@const open = unfolded.has(entryId(entry))}
-			<button
-				class="fold"
-				class:open
-				onclick={() => fold(entry)}
-				aria-expanded={open}
-				aria-label={open ? 'Fold' : 'Unfold'}
-				title={open ? 'Fold' : 'Unfold'}
-			>
-				<ChevronDown size={15} />
-			</button>
-		{/if}
 	</span>
 {/snippet}
 
 {#snippet setting(entry: Entry, name: string)}
 	{@const origin = last(entry)}
-	<div class="row" class:open={unfolded.has(entryId(entry))} {@attach clip(entry, !hidden(entry))}>
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<!-- The chevron folds it from the keyboard. -->
+	<div
+		class="row"
+		class:open={unfolded.has(entryId(entry))}
+		class:foldable={foldable(entry)}
+		onclick={(event) => clickRow(event, entry)}
+		{@attach clip(entry, !hidden(entry))}
+	>
+		{@render chevron(entry)}
 		<span class="key clip">{name}</span>
 		<div class="clip">
 			<!-- An env_file or a dependency says it all through its key. -->
@@ -252,11 +279,16 @@
 					{#each overridden as entry (entryId(entry))}
 						{@const final = entry.origins.length - 1}
 						<section class="entry">
+							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+							<!-- The chevron folds it from the keyboard. -->
 							<div
 								class="row"
 								class:open={unfolded.has(entryId(entry))}
+								class:foldable={foldable(entry)}
+								onclick={(event) => clickRow(event, entry)}
 								{@attach clip(entry, !hidden(entry))}
 							>
+								{@render chevron(entry)}
 								<span class="key clip">{label(entry)}</span>
 								<div class="clip">{@render value(entry)}</div>
 								{@render actions(entry)}
@@ -279,11 +311,16 @@
 					{#each groupBy(found, (entry) => last(entry)?.file ?? '') as [path, entries] (path)}
 						<h3>{@render file(path)} <span class="muted">{entries.length}</span></h3>
 						{#each entries as entry (entryId(entry))}
+							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+							<!-- The chevron folds it from the keyboard. -->
 							<div
 								class="row"
 								class:open={unfolded.has(entryId(entry))}
+								class:foldable={foldable(entry)}
+								onclick={(event) => clickRow(event, entry)}
 								{@attach clip(entry, !hidden(entry))}
 							>
+								{@render chevron(entry)}
 								<span class="key clip">{entry.key}</span>
 								<div class="clip">
 									{@render value(entry)}
@@ -356,6 +393,11 @@
 		display: flex;
 		flex-direction: column;
 		height: 100%;
+	}
+
+	/* Text lines up on its baseline, which would lift the icon: it centers itself instead. */
+	header > :global(svg) {
+		align-self: center;
 	}
 
 	header {
@@ -439,12 +481,17 @@
 		overflow-y: auto;
 		padding: 12px 20px 20px;
 		display: grid;
-		grid-template-columns: fit-content(40%) minmax(0, 1fr) auto auto;
+		grid-template-columns: 14px fit-content(40%) minmax(0, 1fr) auto auto;
 		column-gap: 12px;
 		align-content: start;
 	}
 	.body > * {
 		grid-column: 1 / -1;
+	}
+
+	/* Past the chevrons' column, in line with the keys. */
+	.body > h3 {
+		grid-column: 2 / -1;
 	}
 
 	h3 {
@@ -496,7 +543,7 @@
 	/* Each action keeps its own slot, so an icon stays in place whether the others show or not. */
 	.actions {
 		display: grid;
-		grid-template-columns: repeat(3, 15px);
+		grid-template-columns: repeat(2, 15px);
 		gap: 6px;
 		align-items: start;
 		padding-top: 1px;
@@ -508,11 +555,20 @@
 		grid-column: 2;
 	}
 	.fold {
-		grid-column: 3;
+		align-self: start;
+		padding-top: 2px;
+		color: var(--muted);
 		transition: transform 120ms;
 	}
+	.fold:hover,
+	.foldable:hover .fold {
+		color: var(--accent);
+	}
+	.foldable {
+		cursor: pointer;
+	}
 	.fold.open {
-		transform: rotate(180deg);
+		transform: rotate(90deg);
 	}
 	.actions button {
 		color: var(--muted);
@@ -529,7 +585,7 @@
 	}
 
 	.history {
-		grid-column: 2 / -1;
+		grid-column: 3 / -1;
 		margin: 6px 0 0;
 		padding-left: 0;
 		list-style: none;
